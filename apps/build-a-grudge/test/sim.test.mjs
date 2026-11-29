@@ -289,3 +289,27 @@ test("a quest step whose people never stood up is skipped, not stranded", () => 
   assert.equal(sim.state().goal, "survive", `stuck on ${sim.state().goal}`);
   sim.destroy();
 });
+
+test("a building asked for in a corner stands where the hero can walk up to it", () => {
+  const S = clean({ biome: "meadow", hero: "human", seed: 3, size: 100, hills: 0, water: 0, scatter: { trees: 0, rocks: 0, bushes: 0, crates: 0 }, places: [{ kind: "tower-archer", x: 60, z: 60 }], folk: [], quest: [{ do: "visit", place: "tower-archer" }] });
+  const p = S.places[0];
+  assert.ok(Math.hypot(p.x, p.z) <= 38.01, `placed at ${p.x}, ${p.z}`);
+  const sim = createSim(RAPIER, S);
+  walkTo(sim, () => p.x, () => p.z, 1, 30);
+  assert.equal(sim.state().over, "won");
+  sim.destroy();
+});
+
+test("a visit to a building whose model failed moves on", () => {
+  const sim = createSim(RAPIER, flat({ places: [{ kind: "tavern", x: 0, z: -30 }], quest: [{ do: "visit", place: "tavern" }, { do: "survive", time: 20 }] }));
+  sim.dropPlace(0);
+  for (let i = 0; i < 3; i++) sim.step({});
+  assert.equal(sim.state().goal, "survive");
+  sim.destroy();
+});
+
+test("only the five kept quest steps can bring in raiders", () => {
+  const S = clean({ biome: "meadow", hero: "human", folk: [{ race: "elf", count: 2, mood: "wander" }], places: [{ kind: "tavern", x: 20, z: 0 }],
+    quest: [{ do: "visit", place: "tavern" }, { do: "talk", race: "elf" }, { do: "visit", place: "tavern" }, { do: "talk", race: "elf" }, { do: "reach" }, { do: "defeat" }] });
+  assert.ok(!S.folk.some((f) => f.mood === "hostile"), "no raiders for a peaceful quest");
+});

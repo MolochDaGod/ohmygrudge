@@ -277,6 +277,7 @@ export async function createWorld(container, spec, hooks = {}) {
   let strikes = 0;
   const strikeBtn = document.createElement("button"); strikeBtn.type = "button"; strikeBtn.className = "world-strike"; strikeBtn.textContent = "Strike";
   strikeBtn.addEventListener("pointerdown", (e) => { e.stopPropagation(); strikes++; });
+  strikeBtn.addEventListener("click", (e) => { if (e.detail === 0) strikes++; }); // Enter, Space or a screen reader (a tap already struck on pointerdown)
   if (touch) wrap.appendChild(strikeBtn);
   const talk = document.createElement("div"); talk.className = "world-talk"; wrap.appendChild(talk); // speech over people's heads
   const flash = document.createElement("div"); flash.className = "world-flash"; wrap.appendChild(flash);
@@ -398,7 +399,7 @@ export async function createWorld(container, spec, hooks = {}) {
     // HUD
     const st = sim.state();
     const progress = st.goal === "collect" ? ` · ${st.got} / ${st.total}` : st.goal === "survive" ? ` · ${Math.max(0, Math.ceil(st.left))} s` : st.goal === "defeat" ? ` · ${Math.min(st.defeated, st.need)} / ${st.need}` : "";
-    const goalText = (st.steps > 1 ? `${st.step + 1}/${st.steps} · ` : "") + (st.goal === "collect" && !L.steps[st.step]?.say ? (itemKind === "coin" ? "Coins" : itemKind === "crystal" ? "Crystals" : "Embers") : st.text) + progress;
+    const goalText = (st.steps > 1 ? `${Math.min(st.step + 1, st.steps)}/${st.steps} · ` : "") + (st.goal === "collect" && !L.steps[st.step]?.say ? (itemKind === "coin" ? "Coins" : itemKind === "crystal" ? "Crystals" : "Embers") : st.text) + progress;
     if (hGoal.textContent !== goalText) hGoal.textContent = goalText;
     const goldText = st.gold ? `Gold ${st.gold}` : ""; if (hGold.textContent !== goldText) hGold.textContent = goldText;
     const hpNow = Math.max(0, Math.round(st.hp));

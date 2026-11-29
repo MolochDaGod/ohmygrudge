@@ -14,6 +14,7 @@ export function clean(s) {
   const size = int(s.size, 80, 240, 140), half = size / 2 - 12;
   const places = (Array.isArray(s.places) ? s.places : []).slice(0, 14).filter((p) => p && KINDS.includes(p.kind))
     .map((p) => ({ kind: p.kind, x: num(p.x, -half, half, 0), z: num(p.z, -half, half, 0), turn: num(p.turn, -360, 360, 0) }))
+    .map((p) => { const d = Math.hypot(p.x, p.z); return d > half ? { ...p, x: Math.trunc((p.x * half / d) * 10) / 10, z: Math.trunc((p.z * half / d) * 10) / 10 } : p; }) // within the round world, where the hero can walk up to it
     .filter((p) => Math.hypot(p.x, p.z) > 9); // keep the spawn clear
   const folk = (Array.isArray(s.folk) ? s.folk : []).slice(0, 5).filter((f) => f && RACE.includes(f.race))
     .map((f) => {
@@ -24,7 +25,7 @@ export function clean(s) {
   const g = s.goal && typeof s.goal === "object" ? s.goal : {};
   const type = pickOf(["collect", "reach", "survive", "defeat"], g.type, "collect"), hero = pickOf(RACE, s.hero, "human");
   // a survive goal needs something to survive: bring in raiders if the spec forgot them
-  const wantsFoes = type === "survive" || type === "defeat" || (Array.isArray(s.quest) && s.quest.some((q) => q && (q.do === "defeat" || q.do === "survive")));
+  const wantsFoes = type === "survive" || type === "defeat" || (Array.isArray(s.quest) && s.quest.slice(0, 5).some((q) => q && (q.do === "defeat" || q.do === "survive"))); // only the steps that are kept
   if (wantsFoes && !folk.some((f) => f.mood === "hostile")) folk.splice(4, 1, { race: hero === "orc" ? "human" : "orc", count: 4, mood: "hostile" });
   const sc = s.scatter && typeof s.scatter === "object" ? s.scatter : {};
   const quest = cleanQuest(s.quest, places.map((p) => p.kind), folk.filter((f) => f.mood !== "hostile").map((f) => f.race));
