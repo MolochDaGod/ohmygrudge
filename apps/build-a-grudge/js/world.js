@@ -331,7 +331,6 @@ export async function createWorld(container, spec, hooks = {}) {
     for (const e of sim.events()) { if (e.type === "won" || e.type === "lost") end(e.type === "won"); else hooks.onEvent?.(e); }
     // characters follow their bodies, a fraction of a step behind so motion is smooth at any frame rate
     place(hero, sim.hero, alpha);
-    const hs = sim.hero.speed;
     animate(hero, sim.hero, dt);
     sim.folk.forEach((a, i) => { const lk = looks[i]; if (!lk) return; place(lk, a, alpha); animate(lk, a, dt); });
     sim.crates().forEach((cr, i) => { crateMs[i].position.set(cr.p.x, cr.p.y, cr.p.z); crateMs[i].quaternion.set(cr.q.x, cr.q.y, cr.q.z, cr.q.w); });
