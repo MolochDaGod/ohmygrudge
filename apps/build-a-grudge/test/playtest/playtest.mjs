@@ -46,7 +46,9 @@ for (const [n, idea] of IDEAS.entries()) {
     });
     r.models = after.models; r.failed = after.failed; r.frames = after.frames;
     r.moved = Math.hypot(after.heroAt.x - before.heroAt.x, after.heroAt.z - before.heroAt.z);
-    const shot = join(OUT, `world-${n + 1}.png`); await page.screenshot({ path: shot }); r.shot = shot;
+    // a busy world can take a while to capture with software WebGL; the picture is for reviewers, not part of the verdict
+    const shot = join(OUT, `world-${n + 1}.png`);
+    try { await page.screenshot({ path: shot, timeout: 120_000 }); r.shot = shot; } catch (e) { r.noShot = String(e.message || e).split("\n")[0]; }
     const problems = [];
     if (!after.started || !after.hero) problems.push("the world didn't start");
     if (!Number.isFinite(r.moved) || r.moved < 1) problems.push(`the hero moved only ${r.moved} m`);
@@ -60,6 +62,7 @@ for (const [n, idea] of IDEAS.entries()) {
   results.push(r);
   console.log(`${r.ok ? "ok  " : "FAIL"} ${idea}${r.ok ? ` · loaded in ${r.loadMs} ms · walked ${r.moved.toFixed(1)} m · ${r.models} models` : ` · ${r.problems.join("; ")}`}`);
   for (const e of errors) console.log("     " + e);
+  if (r.noShot) console.log("     no screenshot: " + r.noShot);
   await page.close();
 }
 await browser.close(); server.close();
