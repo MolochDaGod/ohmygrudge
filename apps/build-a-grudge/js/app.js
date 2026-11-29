@@ -109,7 +109,7 @@ async function play(id) {
       <a class="walk" href="https://builder.grudge-studio.com/">Walk this in 3D</a>
     </footer>`;
   const stage = document.getElementById("stage");
-  player = await createPlayer(stage, game.code, {});
+  player = await createPlayer(stage, game.code, { id: game.id });
   player.focus();
 }
 
