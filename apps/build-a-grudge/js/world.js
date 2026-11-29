@@ -64,7 +64,7 @@ function paintUntextured(obj, pal, h) {
 function shadows(o) { o.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; if (m.material) m.material.side = THREE.FrontSide; } }); }
 
 // One outfit from the modular Toon RTS kit: one body, head, arms, legs, maybe shoulder pads, one weapon.
-const SLOT = /_Units_(Body|Head|Arms|Legs|Shoulderpads)_([A-Z])$/i;
+const SLOT = /_(?:Units_)?(Body|Head|Arms|Legs|Shoulderpads)_([A-Z])$/i; // the barbarian kit names its parts without "Units_"
 function dress(model, pick, armed = true) {
   const slots = {}, weapons = [];
   model.traverse((m) => {
@@ -101,6 +101,7 @@ function swing(rig, phase, amt) {
 // damped gait value that cross-blends idle, walk and run by speed, so starts and stops ramp instead of snapping;
 // the jump clip takes over while airborne. If the clips can't load, the limbs are swung by hand as before.
 export const CLIPS = { idle: "locomotion/idle", walk: "uploads/locomotion/walking", run: "uploads/combat/rifle_run", jump: "locomotion/jump" };
+export const MOVES = { attack: "uploads/combat/Sword_And_Shield_Slash", die: "uploads/locomotion/walking_to_dying" }; // optional: worlds play without them
 // Rapier is 4 MB with its WebAssembly inlined, so it loads only when a 3D world opens, once per page.
 let physics = null;
 const loadPhysics = () => (physics ||= import("../vendor/rapier/rapier.mjs").then(async (m) => { await m.default.init({}); return m.default; })
@@ -229,8 +230,13 @@ export async function createWorld(container, spec, hooks = {}) {
       }
     }
   }));
-  const clipsP = Promise.all(Object.entries(CLIPS).map(([k, rel]) => loadClip(rel, tracker).then((c) => [k, c])))
-    .then((list) => { const o = Object.fromEntries(list); report.clips = list.filter(([, c]) => c).length; return list.every(([, c]) => c) ? o : null; });
+  const clipsP = Promise.all([...Object.entries(CLIPS), ...Object.entries(MOVES)].map(([k, rel]) => loadClip(rel, tracker).then((c) => [k, c])))
+    .then((list) => {
+      const o = Object.fromEntries(list); report.clips = list.filter(([, c]) => c).length;
+      if (!Object.keys(CLIPS).every((k) => o[k])) return null;
+      o.moves = Object.fromEntries(Object.keys(MOVES).filter((k) => o[k]).map((k) => [k, o[k]]));
+      return o;
+    });
   const makeActor = async (race, armed, pick) => {
     const src = await get(raceUrl(race)); if (!src) return null; report.models++;
     const m = dress(cloneSkinned(src), pick, armed); m.rotation.y = Math.PI; // the kit faces +Z; the world's forward is -Z
@@ -243,9 +249,9 @@ export async function createWorld(container, spec, hooks = {}) {
   sim.folk.forEach((f, i) => loads.push(makeActor(f.race, f.armed, rng(f.outfit)).then((a) => { looks[i] = a; if (!a) sim.dropFolk(i); }))); // no invisible raiders
 
   // the goal's things
-  const G = L.goal, itemMs = [];
-  if (G.type === "collect") {
-    const col = ITEMS[S.goal.item] || ITEMS.ember, geoI = S.goal.item === "coin" ? new THREE.CylinderGeometry(0.45, 0.45, 0.1, 16).rotateX(Math.PI / 2) : S.goal.item === "crystal" ? new THREE.OctahedronGeometry(0.5, 0) : new THREE.IcosahedronGeometry(0.42, 0);
+  const collect = L.steps.find((q) => q.do === "collect"), itemKind = collect?.item || S.goal.item, itemMs = [];
+  if (collect) {
+    const col = ITEMS[itemKind] || ITEMS.ember, geoI = itemKind === "coin" ? new THREE.CylinderGeometry(0.45, 0.45, 0.1, 16).rotateX(Math.PI / 2) : itemKind === "crystal" ? new THREE.OctahedronGeometry(0.5, 0) : new THREE.IcosahedronGeometry(0.42, 0);
     for (const it of sim.items) {
       const m = new THREE.Mesh(geoI, new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.4, roughness: 0.3 }));
       m.add(new THREE.PointLight(col, 4, 7)); m.position.set(it.x, it.y, it.z); scene.add(m); itemMs.push(m);
@@ -260,13 +266,22 @@ export async function createWorld(container, spec, hooks = {}) {
   // HUD (text only, built as elements) and input
   const hud = document.createElement("div"); hud.className = "world-hud";
   const line = (cls) => { const d = document.createElement("div"); d.className = cls; hud.appendChild(d); return d; };
-  const hTitle = line("wh-title"), hGoal = line("wh-goal"), hHp = line("wh-hp"), hKeys = line("wh-keys");
+  const hTitle = line("wh-title"), hGoal = line("wh-goal"), hHp = line("wh-hp"), hGold = line("wh-gold"), hKeys = line("wh-keys");
   const hpFill = document.createElement("i"); hHp.appendChild(hpFill);
   Object.entries({ role: "progressbar", "aria-label": "Health", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "100" }).forEach(([k, v]) => hHp.setAttribute(k, v));
   let shownHp = 100;
-  hTitle.textContent = S.title; hKeys.textContent = matchMedia("(pointer: coarse)").matches ? "Left thumb moves · right thumb looks" : "WASD / arrows move · Shift run · Space jump · drag to look";
+  hTitle.textContent = S.title; const touch = matchMedia("(pointer: coarse)").matches;
+  hKeys.textContent = touch ? "Left thumb moves · right thumb looks · tap Strike" : "WASD / arrows move · Shift run · Space jump · F or click to strike · drag to look";
   wrap.appendChild(hud);
-  const keys = new Set(), down = (e) => { keys.add(e.code); if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault(); }, upk = (e) => keys.delete(e.code);
+  // strikes are counted, not held: the simulation acts once per new press, however many steps a frame runs
+  let strikes = 0;
+  const strikeBtn = document.createElement("button"); strikeBtn.type = "button"; strikeBtn.className = "world-strike"; strikeBtn.textContent = "Strike";
+  strikeBtn.addEventListener("pointerdown", (e) => { e.stopPropagation(); strikes++; });
+  strikeBtn.addEventListener("click", (e) => { if (e.detail === 0) strikes++; }); // Enter, Space or a screen reader (a tap already struck on pointerdown)
+  if (touch) wrap.appendChild(strikeBtn);
+  const talk = document.createElement("div"); talk.className = "world-talk"; wrap.appendChild(talk); // speech over people's heads
+  const flash = document.createElement("div"); flash.className = "world-flash"; wrap.appendChild(flash);
+  const keys = new Set(), down = (e) => { if (e.code === "KeyF" && !e.repeat) strikes++; keys.add(e.code); if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault(); }, upk = (e) => keys.delete(e.code);
   wrap.addEventListener("keydown", down); wrap.addEventListener("keyup", upk); wrap.addEventListener("blur", () => keys.clear());
   // mouse: drag to look. Touch: the left half is a thumbstick (drag from where you touch), the right half looks.
   let yaw = 0, pitch = 0.32, drag = null, stick = null;
@@ -275,14 +290,17 @@ export async function createWorld(container, spec, hooks = {}) {
     wrap.focus(); try { wrap.setPointerCapture(e.pointerId); } catch { /* synthetic or already released */ }
     const r = wrap.getBoundingClientRect();
     if (e.pointerType === "touch" && e.clientX - r.left < r.width / 2 && !stick) stick = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
-    else drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    else drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, at: performance.now(), mouse: e.pointerType === "mouse" };
   });
   wrap.addEventListener("pointermove", (e) => {
     if (stick && e.pointerId === stick.id) { stick.dx = Math.max(-1, Math.min(1, (e.clientX - stick.x) / 50)); stick.dy = Math.max(-1, Math.min(1, (e.clientY - stick.y) / 50)); return; }
     if (!drag || e.pointerId !== drag.id) return;
-    yaw -= (e.clientX - drag.x) * 0.005; pitch = Math.min(1.1, Math.max(0.05, pitch + (e.clientY - drag.y) * 0.004)); drag = { id: drag.id, x: e.clientX, y: e.clientY };
+    yaw -= (e.clientX - drag.x) * 0.005; pitch = Math.min(1.1, Math.max(0.05, pitch + (e.clientY - drag.y) * 0.004)); drag.x = e.clientX; drag.y = e.clientY; drag.far = Math.max(drag.far || 0, Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy)); // keep where and when it started, and how far it went, so a jittery click strikes and a look out and back doesn't
   });
-  const lift = (e) => { if (stick && e.pointerId === stick.id) stick = null; if (drag && e.pointerId === drag.id) drag = null; };
+  const lift = (e) => {
+    if (stick && e.pointerId === stick.id) stick = null;
+    if (drag && e.pointerId === drag.id) { if (e.type === "pointerup" && drag.mouse && Math.max(drag.far || 0, Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy)) < 6 && performance.now() - drag.at < 350) strikes++; drag = null; } // a click strikes; a drag looks
+  };
   wrap.addEventListener("pointerup", lift); wrap.addEventListener("pointercancel", lift);
 
   function fit() { const w = container.clientWidth || 800, h = container.clientHeight || 450; renderer.setSize(w, h, false); renderer.domElement.style.width = w + "px"; renderer.domElement.style.height = h + "px"; camera.aspect = w / h; camera.updateProjectionMatrix(); }
@@ -314,12 +332,34 @@ export async function createWorld(container, spec, hooks = {}) {
     if (a.speed > 0.5 && a.grounded) { lk.phase += dt * a.speed * 1.6; swing(lk.rig, lk.phase, a.speed > 7 ? 0.75 : 0.5); } else { lk.phase *= 0.9; swing(lk.rig, lk.phase, 0); }
   };
 
+  // speech and gold over people's heads: text placed each frame where the head is on screen
+  const bubbles = [], head = new THREE.Vector3();
+  function bubble(who, text, gold = false) {
+    if (!text) return;
+    const el = document.createElement("div"); el.className = "bubble" + (gold ? " gold" : ""); el.textContent = text; talk.appendChild(el);
+    const lift = bubbles.filter((b) => b.who === who).length; // two lines at once from one person stack, not overlap
+    bubbles.push({ who, el, at: performance.now() / 1000, lift });
+  }
+  function drawBubbles(t) {
+    const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      const b = bubbles[i], lk = b.who === -1 ? hero : looks[b.who], age = t - b.at;
+      if (!lk || age > 3.5) { b.el.remove(); bubbles.splice(i, 1); continue; }
+      head.copy(lk.o.position); head.y += 2.3 + age * (b.el.classList.contains("gold") ? 0.4 : 0); head.project(camera);
+      const off = head.z > 1 || Math.abs(head.x) > 1.1 || Math.abs(head.y) > 1.1;
+      b.el.style.display = off ? "none" : ""; b.el.style.transform = `translate(${((head.x + 1) / 2) * w}px, ${((1 - head.y) / 2) * h}px) translate(-50%, calc(-100% - ${b.lift * 34}px))`;
+      b.el.style.opacity = String(Math.min(1, (3.5 - age) * 2));
+    }
+  }
+  const toast = (text) => { if (!text) return; const el = document.createElement("div"); el.className = "world-toast"; el.textContent = text; wrap.appendChild(el); setTimeout(() => el.remove(), 3200); };
+  { const st = sim.state(); if (st.steps > 1) toast(st.text); }
+
   function input() {
     const sx = stick && Math.hypot(stick.dx, stick.dy) > 0.2 ? stick : null;
     const fx = sx ? sx.dx : (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
     const fz = sx ? sx.dy : (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) - (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0);
     const mag = Math.min(1, Math.hypot(fx, fz)), a = Math.atan2(fx, fz) + yaw;
-    return { x: mag ? Math.sin(a) * mag : 0, z: mag ? Math.cos(a) * mag : 0, run: keys.has("ShiftLeft") || keys.has("ShiftRight") || !!(sx && Math.hypot(sx.dx, sx.dy) > 0.9), jump: keys.has("Space") };
+    return { x: mag ? Math.sin(a) * mag : 0, z: mag ? Math.cos(a) * mag : 0, run: keys.has("ShiftLeft") || keys.has("ShiftRight") || !!(sx && Math.hypot(sx.dx, sx.dy) > 0.9), jump: keys.has("Space"), attack: strikes };
   }
 
   function tick(now) {
@@ -328,11 +368,25 @@ export async function createWorld(container, spec, hooks = {}) {
     const t = now / 1000, before = sim.hero.now;
     const alpha = sim.advance(dt, input());
     report.moved += Math.hypot(sim.hero.now.x - before.x, sim.hero.now.z - before.z);
-    for (const e of sim.events()) { if (e.type === "won" || e.type === "lost") end(e.type === "won"); else hooks.onEvent?.(e); }
+    for (const e of sim.events()) {
+      if (e.type === "won" || e.type === "lost") { end(e.type === "won"); continue; }
+      if (e.type === "swing") hero.gait?.play("attack", { from: 0.15, speed: 1.6 });
+      if (e.type === "hit") { looks[e.from]?.gait?.play("attack", { from: 0.15, speed: 1.6 }); flash.classList.remove("on"); void flash.offsetWidth; flash.classList.add("on"); }
+      if (e.type === "defeat") { const lk = looks[e.who]; if (lk) { lk.diedAt = t; if (!lk.gait?.play("die", { from: 1.3, speed: 1.2, hold: true })) lk.o.rotation.z = Math.PI / 2; } bubble(e.who, e.amount ? `+${e.amount} gold` : "", true); }
+      if (e.type === "say") bubble(e.who, e.text);
+      if (e.type === "gold" && e.amount) bubble(e.from, `+${e.amount} gold`, true);
+      if (e.type === "step") toast(e.text);
+      hooks.onEvent?.(e);
+    }
     // characters follow their bodies, a fraction of a step behind so motion is smooth at any frame rate
     place(hero, sim.hero, alpha);
     animate(hero, sim.hero, dt);
-    sim.folk.forEach((a, i) => { const lk = looks[i]; if (!lk) return; place(lk, a, alpha); animate(lk, a, dt); });
+    sim.folk.forEach((a, i) => {
+      const lk = looks[i]; if (!lk) return;
+      if (lk.diedAt != null) { lk.gait?.update(dt, 0, true); if (t - lk.diedAt > 4) { lk.o.position.y -= dt * 0.6; if (t - lk.diedAt > 7) lk.o.visible = false; } return; } // fall, lie a while, sink away
+      place(lk, a, alpha); animate(lk, a, dt);
+    });
+    drawBubbles(t);
     sim.crates().forEach((cr, i) => { crateMs[i].position.set(cr.p.x, cr.p.y, cr.p.z); crateMs[i].quaternion.set(cr.q.x, cr.q.y, cr.q.z, cr.q.w); });
     sim.items.forEach((it, i) => { const m = itemMs[i]; m.visible = !it.taken; if (m.visible) { m.rotation.y += dt * 2; m.position.y = it.y + Math.sin(t * 2 + it.x) * 0.25; } });
     if (beacon) beacon.material.opacity = 0.25 + Math.sin(t * 3) * 0.1;
@@ -345,7 +399,10 @@ export async function createWorld(container, spec, hooks = {}) {
     sun.position.set(o.position.x + 30, o.position.y + 50, o.position.z + 20); sun.target.position.copy(o.position);
     // HUD
     const st = sim.state();
-    hGoal.textContent = st.goal === "collect" ? `${S.goal.item === "coin" ? "Coins" : S.goal.item === "crystal" ? "Crystals" : "Embers"} ${st.got} / ${st.total}` : st.goal === "reach" ? "Reach the golden beacon" : `Survive ${Math.max(0, Math.ceil(st.left))} s`;
+    const progress = st.goal === "collect" ? ` · ${st.got} / ${st.total}` : st.goal === "survive" ? ` · ${Math.max(0, Math.ceil(st.left))} s` : st.goal === "defeat" ? ` · ${Math.min(st.defeated, st.need)} / ${st.need}` : "";
+    const goalText = (st.steps > 1 ? `${Math.min(st.step + 1, st.steps)}/${st.steps} · ` : "") + (st.goal === "collect" && !L.steps[st.step]?.say ? (itemKind === "coin" ? "Coins" : itemKind === "crystal" ? "Crystals" : "Embers") : st.text) + progress;
+    if (hGoal.textContent !== goalText) hGoal.textContent = goalText;
+    const goldText = st.gold ? `Gold ${st.gold}` : ""; if (hGold.textContent !== goldText) hGold.textContent = goldText;
     const hpNow = Math.max(0, Math.round(st.hp));
     if (hpNow !== shownHp) { shownHp = hpNow; hpFill.style.width = hpNow + "%"; hHp.setAttribute("aria-valuenow", String(hpNow)); }
     renderer.render(scene, camera);
@@ -358,6 +415,8 @@ export async function createWorld(container, spec, hooks = {}) {
   return {
     report: () => { const st = sim.state(); return { ...report, triangles: renderer.info.render.triangles, calls: renderer.info.render.calls, hp: st.hp, got: st.got, over, actors: looks.filter(Boolean).length, hero: !!hero, crates: crateMs.length, steps: Math.round(st.t * 60), heroAt: { ...sim.hero.now }, grounded: sim.hero.grounded }; },
     press: (code, ms = 400) => { keys.add(code); setTimeout(() => keys.delete(code), ms); },
+    strike: () => { strikes++; },
+    sim, // for tests and the playtest bot: read-only use
     destroy() {
       alive = false; sim.destroy(); ro.disconnect();
       // free this world's GPU copies; models and clips stay parsed for the next world

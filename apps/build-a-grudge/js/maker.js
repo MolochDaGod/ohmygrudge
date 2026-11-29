@@ -7,7 +7,7 @@
 // The method follows the game-generalist skill (codepawl/creator-generalist, MIT): promise first,
 // a playable greybox before polish, and bots that prove it runs, ends and restarts. Fun is the player's call.
 import { STARTERS } from "../engine/starters.js";
-import { WORLD_PROMPT, readSpec, fromIdea } from "./worldspec.js";
+import { WORLD_PROMPT, readSpec, salvageSpec, fromIdea, clean } from "./worldspec.js";
 
 const WRITERS = [
   ["https://build-agent.grudge-studio.com/chat", (b) => b],                    // catsot: ALE's own waterfall
@@ -69,9 +69,9 @@ async function ask(url, shape, messages) {
   return { text: String(c?.message?.content || data.response || data.text || ""), cut: c?.finish_reason === "length" };
 }
 
-async function write(messages, reader = read) {
+async function write(messages, reader = read, { tries = 1, onMiss } = {}) {
   let last;
-  for (const [url, shape] of WRITERS) {
+  for (const [url, shape] of WRITERS) for (let attempt = 0; attempt < tries; attempt++) {
     try {
       let r = await ask(url, shape, messages), text = r.text;
       for (let i = 0; (r.cut || open(text)) && i < 4; i++) {
@@ -81,6 +81,7 @@ async function write(messages, reader = read) {
       }
       const made = reader(text);
       if (made) return made;
+      onMiss?.(text);
       last = new Error("no game in the reply");
     } catch (e) { last = e; }
   }
@@ -132,9 +133,13 @@ export async function makeGame(idea, { onStep, playtest }) {
 export async function makeWorld(idea, { onStep } = {}) {
   onStep?.("promise", "ALE is laying out your world…");
   const seed = 1 + Math.floor(Math.random() * 2147483000);
-  let spec = await write([{ role: "system", content: WORLD_PROMPT }, { role: "user", content: `Make this world: ${idea}\nUse seed ${seed}.` }], readSpec).catch(() => null);
-  const byAle = !!spec;
-  if (!spec) spec = fromIdea(idea, seed);
+  // The writers' replies vary from call to call, so each gets a second try before the next writer. A reply in the
+  // wrong shape still lends its title, description and anything else usable to the sentence's own world.
+  let salvage = null;
+  let spec = await write([{ role: "system", content: WORLD_PROMPT }, { role: "user", content: `Make this world: ${idea}\nUse seed ${seed}. Reply with the JSON object only.` }], readSpec,
+    { tries: 2, onMiss: (text) => { salvage ||= salvageSpec(text); } }).catch(() => null);
+  const byAle = !!spec || !!salvage;
+  if (!spec) spec = salvage ? clean({ ...fromIdea(idea, seed), ...salvage, seed }) : fromIdea(idea, seed);
   if (!spec.places.length) spec = { ...spec, places: fromIdea(idea, spec.seed).places };
   return { title: spec.title, promise: spec.promise, say: spec.say, spec, byAle };
 }

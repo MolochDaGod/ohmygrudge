@@ -31,13 +31,22 @@ Make defaults to a **3D world**. ALE writes a small world spec (biome, sky, terr
 
 The layout is seeded and pure: the same spec places every tree, rock, crate, item and person in the same spot, whatever order the models load in. Raiders in a survive world hunt the hero from anywhere; elsewhere hostile folk give chase within 22 m.
 
+### Play: fighting, people and quests
+
+All of this runs in `js/sim.js`, so a room server can run it too.
+
+- **Fighting:** F, a mouse click (a drag still looks around) or the Strike button on touch screens swings at whoever is in reach and in front, for 20 damage with a knockback. Raiders have 40 health, guards 60 and townsfolk 30. Anyone you hit fights back. The fallen play the studio's dying clip, lie a while, then sink away. Each defeated raider drops 5 gold.
+- **People's rules:** each group of folk can carry up to four rules, written as data and never as code. A rule says *when* it fires (`start`, `near` within a distance, `hit`, `hurt` below half health) and what it *does* (`say` a line over their head, `chase`, `flee`, `guard`, `wander`, `give` gold). `clean()` drops any other word, so a spec can't run anything.
+- **Quests:** up to five steps done in order. A step can `visit` a building, `talk` to someone of a race (who answers with `reply`), `collect` items, `defeat` raiders, `reach` the beacon or `survive`. Steps the world can't stage are dropped, such as a building that isn't there or nobody to talk to. A world with only a `goal` has a one-step quest, so older saves play as before. `defeat` is also a goal type.
+- **Gold:** the world counts the gold you earn and shows it. Paying it into a player's Grudge Hub purse needs a game key, which only a server holds (players can't pay themselves), so the payout is made by the room server in the multiplayer step.
+
 ### Loading
 
 `js/assets.js` is one queue for the page: at most six downloads at once, with progress counted in bytes. Each model and clip is parsed once and shared by every world after that, so Play again starts at once; a world's teardown frees its GPU copies and the next world uploads them again. A world opened while a file is still downloading follows that download's progress. A world shows a progress bar until everything it needs has arrived. The CDN answers a missing path with an HTML page rather than a 404, so anything that doesn't parse counts as failed: a missing building or person is left out of the physics as well as the picture.
 
 Run the simulation tests with `node --test apps/build-a-grudge/test/*.test.mjs` from the repository root (simulation and asset queue).
 
-The spec is data, never code: `clean()` clamps every field and drops unknown names. When no writer answers, `fromIdea()` builds a spec from the sentence's keywords. Controls: WASD or arrows, Shift to run, Space to jump, drag to look. On touch screens the left half is a thumbstick and the right half looks.
+The spec is data, never code: `clean()` clamps every field and drops unknown names. When no writer answers, `fromIdea()` builds a spec from the sentence's keywords. Controls: WASD or arrows, Shift to run, Space to jump, F or click to strike, drag to look. On touch screens the left half is a thumbstick, the right half looks, and a Strike button sits bottom right.
 
 Three.js r170 is vendored in `vendor/three/` (MIT) and Rapier 0.21 (`@dimforge/rapier3d-compat`, its WebAssembly inlined) in `vendor/rapier/` (Apache-2.0). Rapier loads only when a 3D world opens; the page's CSP allows `'wasm-unsafe-eval'` for it.
 

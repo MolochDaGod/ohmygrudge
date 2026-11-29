@@ -223,8 +223,9 @@ function learn() {
   show(h("section", { class: "hero" },
     h("p", { class: "kicker", text: "How it plays" }),
     h("h1", { text: "Play starts in the first moment." }),
-    h("p", { text: "Say a world and ALE lays it out: the land, the weather, a settlement of Grudge buildings, your hero and the folk around them, and a goal. You walk it in 3D straight away." }),
-    h("p", { class: "quiet", text: "WASD or arrows move, Shift runs, Space jumps, drag to look. On a phone, the left thumb moves and the right thumb looks. Heroes and bags stay on your Grudge account." }),
+    h("p", { text: "Say a world and ALE lays it out: the land, the weather, a settlement of Grudge buildings, your hero and the folk around them, what those folk say and do, and a quest. You walk it in 3D straight away." }),
+    h("p", { text: "Everything is solid: walls stop you, crates shove, slopes and steps take a climb. Strike raiders down for gold; anyone you hit fights back." }),
+    h("p", { class: "quiet", text: "WASD or arrows move, Shift runs, Space jumps, F or a click strikes, drag to look. On a phone, the left thumb moves, the right thumb looks, and the Strike button swings. Heroes and bags stay on your Grudge account." }),
     h("p", { class: "rail" }, h("a", { href: "https://builder.grudge-studio.com/", text: "Open the full 3D builder" }))));
 }
 

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import RAPIER from "../vendor/rapier/rapier.mjs";
 import { createSim, layoutWorld, PLACES, STEP } from "../js/sim.js";
-import { clean, fromIdea } from "../js/worldspec.js";
+import { clean, fromIdea, readSpec } from "../js/worldspec.js";
 
 await RAPIER.init({});
 const run = (sim, secs, input) => { for (let i = 0; i < Math.round(secs / STEP); i++) sim.step(typeof input === "function" ? input() : input || {}); };
@@ -132,6 +132,84 @@ test("a person or building whose model failed is taken out of the world", () => 
   sim.destroy();
 });
 
+// ---- combat, people's rules and quests ----
+const face = (sim, x, z) => { for (let i = 0; i < 30; i++) sim.step({ x: (x - sim.hero.now.x) * 0.001, z: (z - sim.hero.now.z) * 0.001 }); };
+const walkTo = (sim, x, z, near = 1.6, secs = 20) => { for (let i = 0; i < secs * 60 && Math.hypot(x() - sim.hero.now.x, z() - sim.hero.now.z) > near; i++) sim.step({ x: x() - sim.hero.now.x, z: z() - sim.hero.now.z }); };
+
+test("strikes land in front, knock back, and defeating every raider wins a defeat world", () => {
+  const sim = createSim(RAPIER, flat({ goal: { type: "defeat" }, folk: [{ race: "orc", count: 2, mood: "hostile" }] }));
+  assert.equal(sim.state().goal, "defeat"); assert.equal(sim.state().need, 2);
+  let n = 0;
+  for (let k = 0; k < 600 && !sim.state().over; k++) {
+    const foe = sim.folk.find((a) => !a.dead);
+    sim.step({ x: foe.now.x - sim.hero.now.x, z: foe.now.z - sim.hero.now.z, attack: ++n });
+    for (let i = 0; i < 40; i++) sim.step({ x: foe.now.x - sim.hero.now.x, z: foe.now.z - sim.hero.now.z, attack: n });
+  }
+  const st = sim.state(), ev = sim.events().map((e) => e.type);
+  assert.equal(st.over, "won", `hp ${st.hp}, defeated ${st.defeated}`);
+  assert.equal(st.defeated, 2); assert.equal(st.gold, 10, "each raider drops 5 gold");
+  assert.ok(ev.includes("struck") && ev.includes("defeat") && ev.includes("swing"));
+  sim.destroy();
+});
+
+test("a strike behind the hero misses, and a held key strikes only once", () => {
+  const sim = createSim(RAPIER, flat({ folk: [{ race: "human", count: 1, mood: "guard" }] }));
+  const a = sim.folk[0];
+  walkTo(sim, () => a.now.x, () => a.now.z, 1.8);
+  face(sim, sim.hero.now.x * 2 - a.now.x, sim.hero.now.z * 2 - a.now.z); // turn away
+  for (let i = 0; i < 60; i++) sim.step({ attack: 1 }); // one press, held for a second
+  assert.equal(a.hp, a.max, "missed from behind");
+  face(sim, a.now.x, a.now.z);
+  for (let i = 0; i < 60; i++) sim.step({ attack: 2 });
+  assert.equal(a.hp, a.max - 20, "one hit for one press");
+  assert.equal(a.mood, "hostile", "and now they fight back");
+  sim.destroy();
+});
+
+test("people follow their rules: greet when near, pay when talked to, flee when hurt", () => {
+  const sim = createSim(RAPIER, flat({ folk: [
+    { race: "dwarf", count: 1, mood: "guard", rules: [{ when: "near", do: "say", text: "Halt!" }, { when: "near", do: "give", gold: 7, text: "Take this." }] },
+    { race: "orc", count: 1, mood: "guard", rules: [{ when: "hurt", do: "flee" }] }] }));
+  const [dw, orc] = sim.folk;
+  walkTo(sim, () => dw.now.x, () => dw.now.z, 3);
+  const said = sim.events().filter((e) => e.type === "say").map((e) => e.text);
+  assert.ok(said.includes("Halt!") && said.includes("Take this."));
+  assert.equal(sim.state().gold, 7);
+  walkTo(sim, () => orc.now.x, () => orc.now.z, 1.8); face(sim, orc.now.x, orc.now.z);
+  for (let n = 1; n <= 2; n++) { face(sim, orc.now.x, orc.now.z); for (let i = 0; i < 40; i++) sim.step({ attack: n, x: (orc.now.x - sim.hero.now.x) * 0.001, z: (orc.now.z - sim.hero.now.z) * 0.001 }); }
+  assert.equal(orc.mood, "flee", `orc hp ${orc.hp}`);
+  sim.destroy();
+});
+
+test("a quest runs its steps in order and is won at the end", () => {
+  const sim = createSim(RAPIER, flat({ places: [{ kind: "tavern", x: 0, z: -30 }], folk: [{ race: "elf", count: 1, mood: "guard" }],
+    quest: [{ do: "talk", race: "elf", reply: "The tavern, quick!" }, { do: "visit", place: "tavern" }, { do: "collect", count: 3, item: "coin" }] }));
+  assert.equal(sim.state().steps, 3); assert.equal(sim.state().goal, "talk");
+  const elf = sim.folk[0];
+  walkTo(sim, () => elf.now.x, () => elf.now.z, 2);
+  assert.equal(sim.state().goal, "visit");
+  assert.ok(sim.events().some((e) => e.type === "say" && e.text === "The tavern, quick!"));
+  walkTo(sim, () => 0, () => -30, 9);
+  assert.equal(sim.state().goal, "collect");
+  for (const it of sim.items) walkTo(sim, () => it.x, () => it.z, 0.5);
+  assert.equal(sim.state().over, "won");
+  sim.destroy();
+});
+
+test("rules and quests are data: anything else is dropped", () => {
+  const s = clean({ folk: [{ race: "orc", count: 1, mood: "guard", rules: [{ when: "near", do: "eval", text: "alert(1)" }, { when: "start", do: "say", text: "x".repeat(500) }, "fetch('/x')"] }],
+    places: [{ kind: "tavern", x: 20, z: 20 }], quest: [{ do: "visit", place: "castle" }, { do: "visit", place: "tavern", say: "Go" }, { do: "hack" }, { do: "collect" }, { do: "collect" }] });
+  assert.deepEqual(s.folk[0].rules, [{ when: "start", do: "say", text: "x".repeat(80) }]);
+  assert.deepEqual(s.quest.map((q) => q.do), ["visit", "collect"]);
+});
+
+test("a reply in a writer's own shape still lends its name and description", async () => {
+  const { salvageSpec } = await import("../js/worldspec.js");
+  const v = salvageSpec('```json\n{"seed": 3, "world": {"name": "Dwarven Haven", "description": "A fortified town of dwarves", "biome": "tundra"}}\n```');
+  assert.deepEqual(v, { title: "Dwarven Haven", promise: "A fortified town of dwarves" });
+  assert.equal(salvageSpec("Here is a plan: build it with Vite."), null);
+});
+
 test("a crowded world leaves people out rather than stacking them in one spot", () => {
   // a small island with little dry land: before, 13 of these 18 raiders all started at (20, 20)
   const S = clean({ biome: "island", hero: "human", seed: 2, size: 80, hills: 0.2, water: 1, scatter: { trees: 60, rocks: 40, bushes: 0, crates: 0 },
@@ -177,4 +255,76 @@ test("nobody starts on top of the hero", () => {
     for (const f of L.folk) { checked++; assert.ok(Math.hypot(f.x - L.hero.x, f.z - L.hero.z) > 3.5, `seed ${seed}: someone starts ${Math.hypot(f.x - L.hero.x, f.z - L.hero.z).toFixed(2)} m from the hero`); }
   }
   assert.ok(checked > 200);
+});
+
+test("each near rule keeps its own distance", () => {
+  const sim = createSim(RAPIER, flat({ folk: [{ race: "dwarf", count: 1, mood: "guard", rules: [{ when: "near", do: "say", text: "Hail!", dist: 20 }, { when: "near", do: "give", gold: 9, text: "For you.", dist: 2 }] }] }));
+  const [dw] = sim.folk;
+  walkTo(sim, () => dw.now.x, () => dw.now.z, 12); // inside 20 m, outside 2 m
+  assert.ok(sim.events().some((e) => e.text === "Hail!"), "greets from afar");
+  assert.equal(sim.state().gold, 0, "no gold yet at 12 m");
+  walkTo(sim, () => dw.now.x, () => dw.now.z, 1.6);
+  assert.equal(sim.state().gold, 9, "gold up close");
+  sim.destroy();
+});
+
+test("defeat counts raiders only, and a one-raider goal needs one", () => {
+  assert.equal(clean({ goal: { type: "defeat", count: 1 } }).goal.count, 1);
+  const sim = createSim(RAPIER, flat({ goal: { type: "defeat", count: 1 }, folk: [{ race: "elf", count: 1, mood: "wander" }, { race: "orc", count: 1, mood: "guard" }] }));
+  // no raiders at all: clean() brought some in, and the goal still asks for one
+  assert.equal(sim.layout.steps[0].count, 1);
+  const elf = sim.folk.find((a) => a.race === "elf");
+  for (let n = 1; n <= 8 && !elf.dead; n++) { walkTo(sim, () => elf.now.x, () => elf.now.z, 1.6); face(sim, elf.now.x, elf.now.z); for (let i = 0; i < 40; i++) sim.step({ attack: n }); }
+  assert.ok(elf.dead, "the elf went down");
+  assert.equal(sim.state().defeated, 0, "a townsperson you turned on isn't a raider");
+  assert.equal(sim.state().over, null);
+  sim.destroy();
+});
+
+test("a quest step whose people never stood up is skipped, not stranded", () => {
+  const S = flat({ folk: [{ race: "elf", count: 1, mood: "wander" }, { race: "orc", count: 2, mood: "hostile" }], quest: [{ do: "talk", race: "elf", reply: "Hi" }, { do: "defeat", count: 2 }, { do: "survive", time: 20 }] });
+  const sim = createSim(RAPIER, S);
+  sim.folk.forEach((a, i) => sim.dropFolk(i)); // every model failed to load
+  for (let i = 0; i < 5; i++) sim.step({});
+  assert.equal(sim.state().goal, "survive", `stuck on ${sim.state().goal}`);
+  sim.destroy();
+});
+
+test("a building asked for in a corner stands where the hero can walk up to it", () => {
+  const S = clean({ biome: "meadow", hero: "human", seed: 3, size: 100, hills: 0, water: 0, scatter: { trees: 0, rocks: 0, bushes: 0, crates: 0 }, places: [{ kind: "tower-archer", x: 60, z: 60 }], folk: [], quest: [{ do: "visit", place: "tower-archer" }] });
+  const p = S.places[0];
+  assert.ok(Math.hypot(p.x, p.z) <= 38.01, `placed at ${p.x}, ${p.z}`);
+  const sim = createSim(RAPIER, S);
+  walkTo(sim, () => p.x, () => p.z, 1, 30);
+  assert.equal(sim.state().over, "won");
+  sim.destroy();
+});
+
+test("a visit to a building whose model failed moves on", () => {
+  const sim = createSim(RAPIER, flat({ places: [{ kind: "tavern", x: 0, z: -30 }], quest: [{ do: "visit", place: "tavern" }, { do: "survive", time: 20 }] }));
+  sim.dropPlace(0);
+  for (let i = 0; i < 3; i++) sim.step({});
+  assert.equal(sim.state().goal, "survive");
+  sim.destroy();
+});
+
+test("only the five kept quest steps can bring in raiders", () => {
+  const S = clean({ biome: "meadow", hero: "human", folk: [{ race: "elf", count: 2, mood: "wander" }], places: [{ kind: "tavern", x: 20, z: 0 }],
+    quest: [{ do: "visit", place: "tavern" }, { do: "talk", race: "elf" }, { do: "visit", place: "tavern" }, { do: "talk", race: "elf" }, { do: "reach" }, { do: "defeat" }] });
+  assert.ok(!S.folk.some((f) => f.mood === "hostile"), "no raiders for a peaceful quest");
+});
+
+test("a strike reaches across, not up a cliff", () => {
+  const sim = createSim(RAPIER, flat({ folk: [{ race: "orc", count: 1, mood: "guard" }] }));
+  const [orc] = sim.folk;
+  walkTo(sim, () => orc.now.x, () => orc.now.z, 1.6); face(sim, orc.now.x, orc.now.z);
+  orc.now = { ...orc.now, y: orc.now.y + 3 }; // as if on a ledge 3 m up
+  sim.step({ attack: 1 });
+  assert.ok(!sim.events().some((e) => e.type === "struck"), "no hit 3 m up");
+  sim.destroy();
+});
+
+test("a writer's world in a wrapper keeps its name and description", () => {
+  const S = readSpec('{"world":{"name":"Dwarven Haven","description":"A fortified town","biome":"forest","hero":"dwarf"}}');
+  assert.equal(S.title, "Dwarven Haven"); assert.equal(S.promise, "A fortified town");
 });
