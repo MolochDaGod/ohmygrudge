@@ -496,9 +496,16 @@ export async function createWorld(container, spec, hooks = {}) {
     sim, // for tests and the playtest bot: read-only use
     destroy() {
       alive = false; room?.close(); sim.destroy(); ro.disconnect();
-      // free what this world made; models and clips stay cached for the next world
-      scene.traverse((o) => { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); for (const m of [o.material].flat()) if (m && !m.userData.shared) m.dispose(); });
-      renderer.dispose(); wrap.remove();
+      // free this world's GPU copies; models and clips stay parsed for the next world
+      // dispose() in Three.js frees what the GPU holds for this renderer and leaves the data, so a model shared with
+      // the next world is uploaded again there; skipping shared ones would keep this renderer (and its WebGL context)
+      // alive through their dispose listeners
+      const done = new Set(), free = (x) => { if (x && !done.has(x)) { done.add(x); x.dispose(); } };
+      scene.traverse((o) => {
+        free(o.geometry);
+        for (const m of [o.material].flat()) { if (!m) continue; for (const v of Object.values(m)) if (v?.isTexture) free(v); free(m); }
+      });
+      renderer.dispose(); renderer.forceContextLoss(); wrap.remove();
     },
   };
 }

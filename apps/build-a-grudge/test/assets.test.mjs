@@ -33,3 +33,21 @@ test("a clip is parsed once, kept rotation-only, and counted once per world howe
     assert.equal(seen.at(-1).total, 1); assert.equal(seen.at(-1).fraction, 1);
   } finally { globalThis.fetch = real; }
 });
+
+test("a world opened while a file is downloading follows that download's progress", async () => {
+  const real = globalThis.fetch; let push;
+  const body = new ReadableStream({ start(c) { push = c; } });
+  globalThis.fetch = async () => new Response(body, { headers: { "content-type": "application/json", "content-length": "100" } });
+  try {
+    const first = [], second = [];
+    const p1 = loadClip("test/slow", loadTracker((s) => first.push(s)));
+    await new Promise((r) => setTimeout(r, 10));
+    push.enqueue(new Uint8Array(40).fill(32)); await new Promise((r) => setTimeout(r, 10));
+    const p2 = loadClip("test/slow", loadTracker((s) => second.push(s))); // the player left and came back
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(second.at(-1).fraction >= 0.39, `the second bar starts where the download is (${second.at(-1).fraction})`);
+    push.enqueue(new TextEncoder().encode(JSON.stringify({ name: "x", duration: 1, tracks: [] }).padEnd(60))); push.close();
+    await Promise.all([p1, p2]);
+    assert.equal(second.at(-1).done, 1); assert.equal(second.at(-1).failed, 0); assert.equal(second.at(-1).fraction, 1);
+  } finally { globalThis.fetch = real; }
+});
