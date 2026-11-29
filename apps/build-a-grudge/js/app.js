@@ -157,7 +157,7 @@ async function play(id) {
     </footer>`;
   document.getElementById("forget")?.addEventListener("click", () => { forgetGame(game.id); location.hash = "#/"; });
   const stage = document.getElementById("stage");
-  player = await createPlayer(stage, game.code, {});
+  player = await createPlayer(stage, game.code, { id: game.id });
   player.focus();
 }
 

@@ -529,9 +529,17 @@
   G.dist = function (a, b, c, d) { if (typeof a === 'object') return Math.hypot(a.x - b.x, a.y - b.y); return Math.hypot(c - a, d - b); };
   G.angleTo = function (a, b) { return Math.atan2(b.y - a.y, b.x - a.x); };
   G.hsl = function (h, s, l, a) { return 'hsla(' + h + ',' + (s == null ? 80 : s) + '%,' + (l == null ? 60 : l) + '%,' + (a == null ? 1 : a) + ')'; };
-  G.save = function (key, v) { var kk = 'grudge:' + key; memStore[kk] = v; try { localStorage.setItem(kk, JSON.stringify(v)); } catch (_) {} };
+  // In Build a Grudge the frame is sandboxed with no storage: the page seeds window.__GF_SAVES and keeps what we send back.
+  var seeded = (window.__GF_SAVES && typeof window.__GF_SAVES === 'object') ? window.__GF_SAVES : null;
+  G.save = function (key, v) {
+    var kk = 'grudge:' + key; memStore[kk] = v;
+    try { localStorage.setItem(kk, JSON.stringify(v)); } catch (_) {}
+    if (seeded) { seeded[key] = v; try { parent.postMessage({ type: 'grudge:save', key: String(key), value: v }, '*'); } catch (_) {} }
+  };
   G.load = function (key, def) {
     var kk = 'grudge:' + key;
+    if (memStore[kk] !== undefined) return memStore[kk];
+    if (seeded && Object.prototype.hasOwnProperty.call(seeded, key)) return seeded[key];
     try { var s = localStorage.getItem(kk); if (s != null) return JSON.parse(s); } catch (_) {}
     return memStore[kk] !== undefined ? memStore[kk] : def;
   };
