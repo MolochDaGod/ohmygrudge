@@ -156,3 +156,15 @@ test("the hero never starts inside a building that reaches over the spawn", () =
   const plain = layoutWorld(flat());
   assert.deepEqual(plain.hero, { x: 0, z: 2 }, "an open spawn is unchanged");
 });
+
+test("a world never ends won with the hero down", () => {
+  // survive worlds whose raiders can just about finish the hero as the timer runs out
+  for (let seed = 1; seed <= 12; seed++) {
+    const sim = createSim(RAPIER, flat({ seed, goal: { type: "survive", time: 30 }, folk: [{ race: "orc", count: 2 + (seed % 3), mood: "hostile" }] }));
+    for (let i = 0; i < 31 * 60 && !sim.state().over; i++) sim.step({});
+    const st = sim.state();
+    assert.ok(st.over, `seed ${seed}: it ended`);
+    if (st.hp <= 0) assert.equal(st.over, "lost", `seed ${seed}: down at the end, so lost`);
+    sim.destroy();
+  }
+});
