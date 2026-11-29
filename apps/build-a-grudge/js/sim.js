@@ -252,7 +252,7 @@ export function createSim(RAPIER, S, opts = {}) {
   const survive = L.steps.some((q) => q.do === "survive");
   const sight = survive ? Infinity : 22; // raiders in a survive world come for you from anywhere
   let t = 0, acc = 0, hp = 100, got = 0, gold = 0, defeated = 0, over = null, swingAt = -9, lastSwing = 0;
-  let stepAt = 0, stepStart = 0, left = L.steps[0].do === "survive" ? L.steps[0].time : 0;
+  let stepAt = 0, left = L.steps[0].do === "survive" ? L.steps[0].time : 0;
   const events = [];
   const end = (won) => { if (over) return; over = won ? "won" : "lost"; events.push({ type: over }); };
   for (const a of folk) { a.hp = a.max = a.mood === "hostile" ? 40 : a.mood === "guard" ? 60 : 30; a.push = null; a.fired = new Set(); a.near = false; }
@@ -293,7 +293,7 @@ export function createSim(RAPIER, S, opts = {}) {
   };
   const stepText = (q) => q.say || ({ visit: `Go to the ${q.place}`, talk: `Talk to the ${q.race}`, collect: "Gather them all", defeat: `Defeat ${q.count} raiders`, reach: "Reach the golden beacon", survive: "Survive" })[q.do] || "";
   const nextStep = () => {
-    stepAt++; stepStart = defeated;
+    stepAt++;
     if (stepAt >= L.steps.length) return end(true);
     const q = L.steps[stepAt]; if (q.do === "survive") left = q.time;
     events.push({ type: "step", index: stepAt, text: stepText(q) });

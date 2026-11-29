@@ -416,7 +416,6 @@ export async function createWorld(container, spec, hooks = {}) {
     }
     // characters follow their bodies, a fraction of a step behind so motion is smooth at any frame rate
     place(hero, sim.hero, alpha);
-    const hs = sim.hero.speed;
     animate(hero, sim.hero, dt);
     sim.folk.forEach((a, i) => {
       const lk = looks[i]; if (!lk) return;
