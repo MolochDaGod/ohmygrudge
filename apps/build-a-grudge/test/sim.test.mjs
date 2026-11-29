@@ -143,3 +143,16 @@ test("a crowded world leaves people out rather than stacking them in one spot", 
     assert.ok(Math.hypot(L.folk[i].x - L.folk[j].x, L.folk[i].z - L.folk[j].z) > 1, `folk ${i} and ${j} overlap`);
   for (const f of L.folk) assert.ok(L.terrain.heightAt(f.x, f.z) > L.terrain.waterY, "everyone starts on dry land");
 });
+
+test("the hero never starts inside a building that reaches over the spawn", () => {
+  // an unturned brewery at (-1.4, 8.95) passes clean() and its hull covers (0, 2)
+  const S = flat({ places: [{ kind: "brewery", x: -1.4, z: 8.95 }] });
+  const L = layoutWorld(S), hull = L.places[0] && (() => { const p = L.places[0], c = Math.cos(p.a), s = Math.sin(p.a); return PLACES.brewery.hull.map(([x, z]) => [p.x + x * c + z * s, p.z - x * s + z * c]); })();
+  assert.ok(L.places.length === 1, "the brewery is there");
+  assert.ok(!inside(hull, L.hero.x, L.hero.z), `hero starts at ${L.hero.x}, ${L.hero.z}`);
+  const sim = createSim(RAPIER, S); run(sim, 1);
+  assert.ok(!inside(hull, sim.hero.now.x, sim.hero.now.z), "and stays out");
+  sim.destroy();
+  const plain = layoutWorld(flat());
+  assert.deepEqual(plain.hero, { x: 0, z: 2 }, "an open spawn is unchanged");
+});

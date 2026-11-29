@@ -153,7 +153,19 @@ export function layoutWorld(S) {
     crates.push({ x, z, y: heightAt(x, z) + 0.46, a: cg() * 6.28, k: 0.75 + cg() * 0.35 });
   }
 
-  return { spec: S, terrain: T, trees, rocks, places, items, beacon, goal, folk, crates, hero: { x: 0, z: 2 } };
+  // the hero starts at (0, 2) unless a big building reaches over the spawn: then the nearest clear ground
+  // (searched in rings, with no random draws, so nothing else in the world moves)
+  let hero = { x: 0, z: 2 };
+  if (!offPlaces(hero.x, hero.z, 0.8)) {
+    hero = null;
+    for (let d = 1; d <= 30 && !hero; d++) for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * Math.PI * 2, x = Math.sin(a) * d, z = 2 + Math.cos(a) * d;
+      if (offPlaces(x, z, 0.8) && heightAt(x, z) > waterY + 0.2 && Math.hypot(x, z) < R * 0.9) { hero = { x, z }; break; }
+    }
+    hero ||= { x: 0, z: 2 };
+  }
+
+  return { spec: S, terrain: T, trees, rocks, places, items, beacon, goal, folk, crates, hero };
 }
 
 // ---- physics and rules ----
