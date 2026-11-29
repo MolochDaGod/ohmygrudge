@@ -30,7 +30,8 @@ export async function createPlayer(container, code, h = {}) {
   iframe.setAttribute('sandbox', 'allow-scripts allow-pointer-lock');
   iframe.setAttribute('allow', 'autoplay; fullscreen; gamepad');
   iframe.title = 'Game';
-  iframe.srcdoc = doc;
+  // A real page, not srcdoc: an about:srcdoc frame inherits this page's CSP, which blocks every game script.
+  iframe.src = new URL('../play.html', import.meta.url).href;
   wrap.appendChild(iframe);
   container.appendChild(wrap);
 
@@ -50,7 +51,8 @@ export async function createPlayer(container, code, h = {}) {
   const onMsg = e => {
     if (e.source !== iframe.contentWindow) return;
     const d = e.data || {};
-    if (d.type === 'grudge:ready') h.onReady && h.onReady();
+    if (d.type === 'grudge:frame') iframe.contentWindow.postMessage({ type: 'grudge:load', html: doc }, '*');
+    else if (d.type === 'grudge:ready') h.onReady && h.onReady();
     else if (d.type === 'grudge:error') h.onError && h.onError(d);
     else if (d.type === 'grudge:snapshot' && pending[d.id]) { const cb = pending[d.id]; delete pending[d.id]; cb(d.data); }
   };

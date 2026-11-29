@@ -3,13 +3,49 @@
   "cleanUrls": false,
   "headers": [
     {
-      "source": "/(.*)",
+      "source": "/((?!play\\.html$).*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Referrer-Policy", "value": "no-referrer" },
-        { "key": "X-Frame-Options", "value": "DENY" },
-        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
-        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://build-agent.grudge-studio.com https://grok-builder-agent.grudge.workers.dev https://forge.grudge-studio.com https://ai.grudge-studio.com; frame-src 'self' about:; object-src 'none'; base-uri 'self'; form-action 'self' https://id.grudge-studio.com" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://build-agent.grudge-studio.com https://grok-builder-agent.grudge.workers.dev https://forge.grudge-studio.com https://ai.grudge-studio.com; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://id.grudge-studio.com"
+        }
+      ]
+    },
+    {
+      "source": "/play.html",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; frame-ancestors 'self'"
+        }
       ]
     }
   ]

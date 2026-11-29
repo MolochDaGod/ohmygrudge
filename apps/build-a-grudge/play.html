@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:">
+  <title>Grudge game</title>
+  <script>
+    // The game frame. It is sandboxed (scripts only, no same-origin), so a game can't reach the page's
+    // sign-in or the network. The parent sends the whole game document once and it replaces this one;
+    // this frame's CSP stays with it, which is why games no longer inherit the page's strict CSP.
+    addEventListener("message", function load(e) {
+      if (e.source !== parent || !e.data || e.data.type !== "grudge:load") return;
+      removeEventListener("message", load);
+      document.open(); document.write(String(e.data.html)); document.close();
+    });
+    parent.postMessage({ type: "grudge:frame" }, "*");
+  </script>
+</head>
+<body></body>
+</html>
