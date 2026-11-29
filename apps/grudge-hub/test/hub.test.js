@@ -139,6 +139,10 @@ test("an HS256 Grudge ID token signs a player in; a forged one does not", async 
   assert.equal((await h.call("GET", "/v1/me", `Bearer ${head}.${body}.${sig("jwt-secret")}`)).account.name, "Racalvin");
   assert.equal((await h.call("GET", "/v1/me", `Bearer ${head}.${body}.${sig("wrong")}`)).status, 401);
   assert.equal((await h.call("GET", "/v1/me", P("ann"))).status, 401, "dev tokens off");
+  for (const exp of [0, 1, "soon"]) {
+    const old = enc({ grudgeId: "GRD-1", exp }), s = createHmac("sha256", "jwt-secret").update(`${head}.${old}`).digest("base64url");
+    assert.equal((await h.call("GET", "/v1/me", `Bearer ${head}.${old}.${s}`)).status, 401, `exp ${exp} is not valid`);
+  }
   await h.close();
 });
 
@@ -151,5 +155,7 @@ test("the page and SDK are served, and paths can't climb out of public/", async 
   assert.equal(sdk.headers.get("access-control-allow-origin"), "*");
   assert.equal((await fetch(h.base + "/%2e%2e/server/auth.js")).status, 404);
   assert.equal((await fetch(h.base + "/..%2fpackage.json")).status, 404);
+  assert.equal((await fetch(h.base + "/%E0%A4%A")).status, 400, "a malformed escape is refused, not fatal");
+  assert.equal((await fetch(h.base + "/v1/health")).status, 200, "and the server is still up");
   await h.close();
 });

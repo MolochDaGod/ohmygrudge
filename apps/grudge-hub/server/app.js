@@ -89,7 +89,9 @@ export function createHub({ store, env = process.env, now = () => Date.now(), fe
   }
 
   async function serveStatic(path, res) {
-    const rel = normalize(decodeURIComponent(path === "/" ? "/index.html" : path)).replace(/^([/\\])+/, "");
+    let rel;
+    try { rel = normalize(decodeURIComponent(path === "/" ? "/index.html" : path)).replace(/^([/\\])+/, ""); }
+    catch { res.writeHead(400, { "Content-Type": "text/plain" }); return res.end("bad path"); }
     const file = join(PUBLIC, rel);
     if (!file.startsWith(PUBLIC) || rel.includes("..")) { res.writeHead(404); return res.end(); }
     try {

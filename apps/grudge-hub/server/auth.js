@@ -22,7 +22,7 @@ function verifyHs256(token, secret, now) {
   const got = b64(s);
   if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
   const c = JSON.parse(b64(p).toString());
-  if (c.exp && c.exp * 1000 < now) return null;
+  if (c.exp != null && !(Number(c.exp) * 1000 > now)) return null;
   return c;
 }
 const identityOf = (c) => {
