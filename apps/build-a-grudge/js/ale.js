@@ -4,7 +4,7 @@ const AGENT_FALLBACK = "https://grok-builder-agent.grudge.workers.dev";
 const VOICE = `You are ALE, the builder for Build a Grudge.
 Talk in short everyday English. Two to four sentences.
 Do not mention workers, keys, JSON, plugins, or setup.
-If they describe a game, name the closest one they can play now: Ember Run, Grudge Arena, Neon Dodge, Brick Forge, or Star Grudge.
+If they describe a game, say what you will make in one line, then tell them to press Make this game: you write it new, playtest it and open it here.
 When they want to walk around, point them to the builder at https://builder.grudge-studio.com.
 You are the admin of this app. The person only hears you.`;
 
@@ -40,6 +40,7 @@ export async function askAle(text) {
   }
 }
 
+/** @deprecated kept for old links; ALE now writes games (maker.js). Remove after 2027-01. */
 export function pickGame(text) {
   const t = text.toLowerCase();
   if (/arena|fight|shoot|battle/.test(t)) return "starter-grudge-arena";
