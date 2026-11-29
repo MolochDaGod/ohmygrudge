@@ -272,6 +272,8 @@ export async function createWorld(container, spec, hooks = {}) {
   const line = (cls) => { const d = document.createElement("div"); d.className = cls; hud.appendChild(d); return d; };
   const hTitle = line("wh-title"), hGoal = line("wh-goal"), hHp = line("wh-hp"), hKeys = line("wh-keys");
   const hpFill = document.createElement("i"); hHp.appendChild(hpFill);
+  Object.entries({ role: "progressbar", "aria-label": "Health", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "100" }).forEach(([k, v]) => hHp.setAttribute(k, v));
+  let shownHp = 100;
   hTitle.textContent = S.title; hKeys.textContent = matchMedia("(pointer: coarse)").matches ? "Left thumb moves · right thumb looks" : "WASD / arrows move · Shift run · Space jump · drag to look";
   wrap.appendChild(hud);
   const keys = new Set(), down = (e) => { keys.add(e.code); if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault(); }, upk = (e) => keys.delete(e.code);
@@ -359,7 +361,8 @@ export async function createWorld(container, spec, hooks = {}) {
     }
     // HUD
     hGoal.textContent = G.type === "collect" ? `${G.item === "coin" ? "Coins" : G.item === "crystal" ? "Crystals" : "Embers"} ${got} / ${items.length}` : G.type === "reach" ? "Reach the golden beacon" : `Survive ${Math.max(0, Math.ceil(left))} s`;
-    hpFill.style.width = Math.max(0, hp) + "%";
+    const hpNow = Math.max(0, Math.round(hp));
+    if (hpNow !== shownHp) { shownHp = hpNow; hpFill.style.width = hpNow + "%"; hHp.setAttribute("aria-valuenow", String(hpNow)); }
     renderer.render(scene, camera);
     requestAnimationFrame(tick);
   }

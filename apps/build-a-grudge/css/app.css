@@ -170,5 +170,6 @@ form.ask .mode { flex-basis: 100%; display: flex; gap: 18px; border: 0; padding:
 form.ask .mode label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 form.ask .mode input { accent-color: var(--gold); }
 form.ask { flex-wrap: wrap; }
+.stage .world:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 form.ask #idea { flex: 1; width: auto; min-width: 0; }
 form.ask .mode input { width: auto; }

@@ -215,8 +215,9 @@ function talk() {
     const box = document.getElementById("reply");
     box.innerHTML = `<p class="speech">Working on it.</p>`;
     const speech = await askAle(line);
-    box.innerHTML = `<p class="speech">${escapeHtml(speech)}</p><p class="rail"><button class="go" type="button" id="build">Make this game</button></p>`;
-    document.getElementById("build").addEventListener("click", () => void make(line));
+    box.innerHTML = `<p class="speech">${escapeHtml(speech)}</p><p class="rail"><button class="go" type="button" id="build">Make this world</button><button class="go" type="button" id="build2d">Make a 2D game</button></p>`;
+    document.getElementById("build").addEventListener("click", () => void make(line, "world"));
+    document.getElementById("build2d").addEventListener("click", () => void make(line, "game"));
   });
 }
 
