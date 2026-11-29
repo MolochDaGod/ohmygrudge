@@ -55,8 +55,18 @@ export function loadTracker(onChange) {
   return { track };
 }
 
+// Bytes arriving for a file go to every world waiting on it, not only the one that started the download: leave a
+// world mid-load and open it again, and the new world's bar follows the download already under way.
+const live = new Map(); // url -> { got, size, subs: Set<track> }
+function watch(url, t) {
+  if (!t) return;
+  let e = live.get(url); if (!e) live.set(url, (e = { got: 0, size: 0, subs: new Set() }));
+  e.subs.add(t); if (e.size) t.bytes(e.got, e.size);
+}
+const progress = (url) => (g, s) => { const e = live.get(url); if (!e) return; e.got = g; e.size = s; for (const t of e.subs) t.bytes(g, s); };
+
 function once(url, make) {
-  if (!parsed.has(url)) parsed.set(url, make().catch(() => { parsed.delete(url); return null; })); // a failure can be retried later
+  if (!parsed.has(url)) parsed.set(url, make().catch(() => { parsed.delete(url); return null; }).finally(() => live.delete(url))); // a failure can be retried later
   return parsed.get(url);
 }
 
@@ -64,12 +74,13 @@ function once(url, make) {
 export function loadModel(url, tracker) {
   const full = /^https?:/.test(url) ? url : CDN + url; // a full URL (the app's own files), or a path on the CDN
   const t = tracker?.track(url);
+  watch(full, t);
   const p = once(full, async () => {
-    const bytes = await fetchBytes(full, (g, s) => t?.bytes(g, s));
+    const bytes = await fetchBytes(full, progress(full));
     if (isHtml(bytes)) throw new Error("not a model: " + full);
     const base = full.slice(0, full.lastIndexOf("/") + 1);
     const gltf = await new Promise((ok, no) => loader.parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), base, ok, no));
-    // shared by every world that uses it: a world's teardown must leave these for the next one
+    // shared by every world that uses it (a world's teardown releases only its GPU copies; see world.js)
     gltf.scene.traverse((o) => { if (o.geometry) o.geometry.userData.shared = true; for (const m of [o.material].flat()) if (m) m.userData.shared = true; });
     return gltf.scene;
   });
@@ -79,8 +90,9 @@ export function loadModel(url, tracker) {
 /** A baked, rotation-only animation clip from the CDN (anims/baked/<rel>.json), or null. */
 export function loadClip(rel, tracker) {
   const full = `${CDN}/anims/baked/${rel}.json`, t = tracker?.track(rel);
+  watch(full, t);
   const p = once(full, async () => {
-    const bytes = await fetchBytes(full, (g, s) => t?.bytes(g, s));
+    const bytes = await fetchBytes(full, progress(full));
     if (isHtml(bytes)) throw new Error("not a clip: " + full);
     const clip = THREE.AnimationClip.parse(JSON.parse(new TextDecoder().decode(bytes)));
     clip.tracks = clip.tracks.filter((k) => k.name.endsWith(".quaternion")); // rotation only: fits every race's bone lengths

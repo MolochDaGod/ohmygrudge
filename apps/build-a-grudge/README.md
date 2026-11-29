@@ -42,7 +42,7 @@ All of this runs in `js/sim.js`, so a room server can run it too.
 
 ### Loading
 
-`js/assets.js` is one queue for the page: at most six downloads at once, with progress counted in bytes. Each model and clip is parsed once and shared by every world after that, so Play again starts at once; a world's teardown frees only what that world made. A world shows a progress bar until everything it needs has arrived. The CDN answers a missing path with an HTML page rather than a 404, so anything that doesn't parse counts as failed: a missing building or person is left out of the physics as well as the picture.
+`js/assets.js` is one queue for the page: at most six downloads at once, with progress counted in bytes. Each model and clip is parsed once and shared by every world after that, so Play again starts at once; a world's teardown frees its GPU copies and the next world uploads them again. A world opened while a file is still downloading follows that download's progress. A world shows a progress bar until everything it needs has arrived. The CDN answers a missing path with an HTML page rather than a 404, so anything that doesn't parse counts as failed: a missing building or person is left out of the physics as well as the picture.
 
 Run the simulation tests with `node --test apps/build-a-grudge/test/*.test.mjs` from the repository root (simulation and asset queue).
 
