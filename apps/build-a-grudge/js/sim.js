@@ -1,0 +1,258 @@
+// The world's simulation: layout, physics and rules, with no DOM and no Three.js, so the same file runs in the
+// browser and (for multiplayer rooms) on the server. world.js draws what this computes.
+//
+// Physics is Rapier (passed in as RAPIER, already initialised): a heightfield for the ground, the real footprints
+// of the Grudge buildings (convex hulls measured from their GLBs), tree trunks, rock hulls, pushable crates, and
+// sensors for pickups and the beacon. Every character is a kinematic capsule moved by Rapier's character controller,
+// which climbs steps and slopes, slides along walls and pushes crates. The world advances in fixed 60 Hz steps.
+
+export const STEP = 1 / 60;
+const GRAVITY = 18, JUMP = 6.5, WALK = 5, RUN = 9, CAP_R = 0.35, CAP_H = 0.55; // capsule: 1.8 m tall
+const FEET = CAP_R + CAP_H; // capsule centre above the feet
+
+// What a spec may name. Heights in metres; r = clearing radius around the place. hull = the building's footprint
+// at body height, measured from its GLB after it is scaled to h (x, z in metres, before the place's turn).
+export const PLACES = {
+  tavern: { url: "/models/orc_settlement/Tavern.glb", h: 9, r: 7, hull: [[-4.4, 3.3], [-4.4, -3.3], [-4.1, -3.7], [-1.4, -4.8], [-0.9, -4.8], [1.8, -3.7], [2.9, -0.2], [1.8, 3.6], [-1.4, 4.8], [-4.1, 3.7]] },
+  smithy: { url: "/models/orc_settlement/Smithy.glb", h: 8, r: 6, hull: [[-4.8, -1.5], [-4.5, -1.9], [0.7, -5.1], [2.9, -5.1], [4.4, -3], [4.7, -2.5], [4.2, 4], [-0.5, 4.6], [-4.5, 2.9], [-4.8, 2.4]] },
+  hut: { url: "/models/orc_settlement/Dwelling_Hut.glb", h: 6, r: 4.5, hull: [[-0.5, 0.9], [1.6, -5.6], [1.9, -5.9], [2.2, -5.6], [2.2, -3.1], [2.2, 5.7], [2.1, 6], [1.5, 6.1], [1.3, 6], [-0.5, 1.2]] },
+  brewery: { url: "/models/orc_settlement/Brewery.glb", h: 8, r: 6, hull: [[-5, 1.7], [-4.8, -2.1], [-4.4, -2.6], [0.7, -7], [1.6, -7], [2.5, -5.7], [3.9, 5.1], [2.9, 6.9], [0.4, 6.8], [-4.7, 2.3]] },
+  alchemist: { url: "/models/orc_settlement/Alchemist_House.glb", h: 8, r: 5.5, hull: [[-2.9, -0.8], [0, -2.6], [0.3, -2.6], [2.1, -1.6], [2.7, -0.7], [2.9, 0], [2.1, 1.6], [0.3, 2.6], [0, 2.6], [-2.9, 0.8]] },
+  bakery: { url: "/models/orc_settlement/Bakery.glb", h: 7, r: 5.5, hull: [[-6.4, -0.6], [-5.4, -1.5], [-1.1, -3.9], [-0.3, -3.9], [5.8, -1.8], [5.8, 1.8], [-0.3, 3.9], [-1.1, 3.9], [-5.4, 1.5], [-6.4, 0.5]] },
+  tent: { url: "/models/orc_settlement/Tent_Large.glb", h: 5, r: 4, hull: [[-2.6, 0], [-2.3, -3], [-2.1, -3.5], [1.3, -4], [2.4, -3.6], [2.7, 2.8], [2.1, 3.4], [1.1, 3.7], [-0.6, 3.9], [-2.2, 3.8]] },
+  fountain: { url: "/models/orc_settlement/Fountain_Large.glb", h: 4, r: 3.5, hull: [[-2, 2], [-2, -2], [-1.4, -2.3], [2, -0.3], [2, 0.3], [-1.4, 2.3]] },
+  "tower-archer": { url: "/models/battle_towers/Archer_Tower_L1.glb", h: 13, r: 4, hull: [[-1.5, -0.7], [-1.5, -1.5], [1.5, -1.5], [1.5, 0.8], [1.5, 1.7], [0.7, 2.4], [0.5, 2.6], [0.4, 2.7], [-0.6, 2.6], [-1.5, 1.7]] },
+  "tower-fire": { url: "/models/battle_towers/Fire_Tower_L1.glb", h: 13, r: 4, hull: [[-1.8, -0.1], [-1.2, -1.4], [-0.1, -1.9], [1.3, -1.3], [1.8, -0.2], [1.3, 1.1], [0.6, 1.9], [0.3, 2.1], [-0.5, 2], [-1.3, 1.1]] },
+  "tower-cannon": { url: "/models/battle_towers/Cannon_Tower_L1.glb", h: 12, r: 4, hull: [[-2.1, 0], [-1.5, -1.5], [0, -2.1], [1.5, -1.5], [2.1, 0], [1.5, 1.5], [0.7, 2.3], [0.4, 2.5], [-0.6, 2.4], [-1.5, 1.5]] },
+};
+export const RACES = { human: "human", dwarf: "dwarf", barbarian: "barbarian", elf: "elf", orc: "orc", undead: "undead" };
+export const BIOME_NAMES = ["forest", "meadow", "desert", "snow", "volcanic", "swamp", "island"];
+export const TREE_OF = { forest: "pine", meadow: "oak", desert: "palm", snow: "pine", volcanic: "dead", swamp: "oak", island: "palm" };
+
+// ---- seeded noise ----
+export function rng(seed) { let a = seed >>> 0 || 1; return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+export function noise2(seed) {
+  const r = rng(seed), p = new Uint8Array(512), g = [];
+  for (let i = 0; i < 256; i++) { p[i] = i; const a = r() * Math.PI * 2; g.push([Math.cos(a), Math.sin(a)]); }
+  for (let i = 255; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; }
+  for (let i = 0; i < 256; i++) p[i + 256] = p[i];
+  const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+  const dot = (h, x, y) => { const v = g[h & 255]; return v[0] * x + v[1] * y; };
+  return (x, y) => {
+    const X = Math.floor(x), Y = Math.floor(y), xf = x - X, yf = y - Y, u = fade(xf), v = fade(yf), A = p[X & 255] + (Y & 255), B = p[(X + 1) & 255] + (Y & 255);
+    const a = dot(p[A], xf, yf), b = dot(p[B], xf - 1, yf), c = dot(p[A + 1], xf, yf - 1), d = dot(p[B + 1], xf - 1, yf - 1);
+    return (a + u * (b - a)) + v * ((c + u * (d - c)) - (a + u * (b - a)));
+  };
+}
+
+// ---- small maths ----
+const quatY = (a) => ({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) });
+function quatEuler(x, y, z) { // Three.js "XYZ" order
+  const c1 = Math.cos(x / 2), c2 = Math.cos(y / 2), c3 = Math.cos(z / 2), s1 = Math.sin(x / 2), s2 = Math.sin(y / 2), s3 = Math.sin(z / 2);
+  return { x: s1 * c2 * c3 + c1 * s2 * s3, y: c1 * s2 * c3 - s1 * c2 * s3, z: c1 * c2 * s3 + s1 * s2 * c3, w: c1 * c2 * c3 - s1 * s2 * s3 };
+}
+function rotate(q, v) { // v' = q v q*
+  const { x, y, z, w } = q, ix = w * v[0] + y * v[2] - z * v[1], iy = w * v[1] + z * v[0] - x * v[2], iz = w * v[2] + x * v[1] - y * v[0], iw = -x * v[0] - y * v[1] - z * v[2];
+  return [ix * w + iw * -x + iy * -z - iz * -y, iy * w + iw * -y + iz * -x - ix * -z, iz * w + iw * -z + ix * -y - iy * -x];
+}
+const PHI = (1 + Math.sqrt(5)) / 2, IP = 1 / PHI;
+const DODECA = [[1, 1, 1], [1, 1, -1], [1, -1, 1], [1, -1, -1], [-1, 1, 1], [-1, 1, -1], [-1, -1, 1], [-1, -1, -1], [0, IP, PHI], [0, IP, -PHI], [0, -IP, PHI], [0, -IP, -PHI], [IP, PHI, 0], [IP, -PHI, 0], [-IP, PHI, 0], [-IP, -PHI, 0], [PHI, 0, IP], [PHI, 0, -IP], [-PHI, 0, IP], [-PHI, 0, -IP]].map((v) => v.map((c) => c / Math.sqrt(3)));
+
+// ---- terrain ----
+export function makeTerrain(S) {
+  const noise = noise2(S.seed), R = S.size / 2;
+  const pads = [{ x: 0, z: 0, r: 7 }, ...S.places.map((p) => ({ x: p.x, z: p.z, r: (PLACES[p.kind]?.r || 5) + 3 }))];
+  const amp = 2 + S.hills * 16, waterY = S.water > 0 ? -1.5 + S.water * 3 : -999;
+  const raw = (x, z) => {
+    let h = 0, f = 1 / 40, a = 1;
+    for (let o = 0; o < 5; o++) { h += noise(x * f, z * f) * a; f *= 2; a *= 0.5; }
+    h *= amp;
+    const d = Math.hypot(x, z) / R;
+    if (S.biome === "island" || S.water > 0.6) h = h * 0.6 + (1 - d * d * 1.6) * 6 - 2; else if (d > 0.85) h += (d - 0.85) * 60;
+    return h;
+  };
+  const heightAt = (x, z) => {
+    let h = raw(x, z);
+    for (const p of pads) { const d = Math.hypot(x - p.x, z - p.z); if (d < p.r * 1.6) { const ph = Math.max(raw(p.x, p.z), waterY + 0.8), t = Math.min(1, Math.max(0, (d - p.r) / (p.r * 0.6))); h = ph + (h - ph) * t * t; } }
+    return h;
+  };
+  return { R, pads, amp, waterY, heightAt, noise, SEG: 160 };
+}
+
+// ---- layout: where everything stands. Pure and seeded: the same spec always lays out the same world. ----
+export function layoutWorld(S) {
+  const T = makeTerrain(S), { R, pads, waterY, heightAt } = T, rand = rng(S.seed);
+  const free = (x, z, r) => heightAt(x, z) > waterY + 0.4 && Math.hypot(x, z) < R * 0.92 && pads.every((p) => Math.hypot(x - p.x, z - p.z) > p.r + r);
+  const solids = []; // { x, z, r }: rough circles, for keeping things apart when laying out
+  const clearOf = (x, z, r, list = solids) => list.every((s) => Math.hypot(x - s.x, z - s.z) > s.r + r + 0.6);
+  const spot = (r, tries = 30, g = rand) => { for (let i = 0; i < tries; i++) { const x = (g() * 2 - 1) * R * 0.9, z = (g() * 2 - 1) * R * 0.9; if (free(x, z, r) && clearOf(x, z, r)) return { x, z }; } return null; };
+
+  // trees, then rocks (this order, and these draws, keep worlds saved before physics looking the same)
+  const trees = [];
+  for (let i = 0; i < S.scatter.trees; i++) { const s = spot(1.5); if (s) trees.push({ ...s, k: 0.8 + rand() * 0.9, a: rand() * 6.28 }); }
+  for (const t of trees) { t.y = heightAt(t.x, t.z) - 0.1; solids.push({ x: t.x, z: t.z, r: 0.5 * t.k }); }
+  const rocks = [];
+  for (let i = 0; i < S.scatter.rocks; i++) { const s = spot(1); if (s) rocks.push({ ...s, k: 0.4 + rand() * 1.6, a: rand() * 6.28 }); }
+  for (const r of rocks) { r.ex = rand(); r.ez = rand(); r.sy = r.k * (0.6 + rand() * 0.4); r.y = heightAt(r.x, r.z) + r.k * 0.2; if (r.k > 1) solids.push({ x: r.x, z: r.z, r: r.k * 0.8 }); }
+
+  // the goal
+  const goal = { ...S.goal }, items = [];
+  if (goal.type === "collect") for (let i = 0; i < goal.count; i++) { const s = spot(1, 60); if (s) items.push({ x: s.x, y: heightAt(s.x, s.z) + 1.2, z: s.z }); }
+  if (goal.type === "collect" && !items.length) goal.type = "reach"; // nowhere to put them: walk to the beacon instead
+  let beacon = null;
+  if (goal.type === "reach") {
+    let best = null; for (let i = 0; i < 40; i++) { const s = spot(2); if (s && (!best || Math.hypot(s.x, s.z) > Math.hypot(best.x, best.z))) best = s; }
+    best ||= { x: R * 0.6, z: -R * 0.6 };
+    beacon = { x: best.x, y: heightAt(best.x, best.z), z: best.z };
+  }
+
+  // places stand on their pads
+  const places = S.places.filter((p) => PLACES[p.kind]).map((p) => ({ ...p, y: heightAt(p.x, p.z), a: (p.turn || 0) * Math.PI / 180 }));
+  const withPlaces = [...solids, ...places.map((p) => ({ x: p.x, z: p.z, r: PLACES[p.kind].r * 0.8 }))];
+
+  // folk: each has its own generators (outfit, spawn, wander), so load order and model details never move anyone
+  const folk = [];
+  S.folk.forEach((f, gi) => {
+    for (let i = 0; i < f.count; i++) {
+      const id = S.seed * 31 + i * 97 + f.race.length + gi * 7919, g = rng(id + 1);
+      const home = places.length && f.mood !== "hostile" ? places[Math.floor(g() * places.length)] : null;
+      let s = null;
+      if (home) for (let k = 0; k < 12 && !s; k++) { const x = home.x + (g() - 0.5) * 16, z = home.z + (g() - 0.5) * 16; if (free(x, z, 0.5) || (Math.hypot(x, z) < R * 0.9 && heightAt(x, z) > waterY && clearOf(x, z, 1, withPlaces))) s = { x, z }; }
+      s ||= (() => { for (let k = 0; k < 30; k++) { const x = (g() * 2 - 1) * R * 0.9, z = (g() * 2 - 1) * R * 0.9; if (free(x, z, 1) && clearOf(x, z, 1, withPlaces)) return { x, z }; } return { x: 20, z: 20 }; })();
+      folk.push({ race: f.race, mood: f.mood, armed: f.mood !== "wander", outfit: id, home: s, x: s.x, z: s.z });
+    }
+  });
+
+  // crates to push about: near the buildings when there are any
+  const crates = [], cg = rng(S.seed + 5), n = S.scatter.crates ?? 0;
+  for (let i = 0, tries = 0; crates.length < n && tries < n * 20; tries++) {
+    const p = places.length ? places[i++ % places.length] : null;
+    const x = p ? p.x + (cg() - 0.5) * (PLACES[p.kind].r * 2 + 8) : (cg() * 2 - 1) * R * 0.6, z = p ? p.z + (cg() - 0.5) * (PLACES[p.kind].r * 2 + 8) : (cg() * 2 - 1) * R * 0.6;
+    if (Math.hypot(x, z) < 4 || Math.hypot(x, z) > R * 0.88 || heightAt(x, z) < waterY + 0.3 || !clearOf(x, z, 0.8, withPlaces) || !clearOf(x, z, 0.5, crates.map((c) => ({ ...c, r: 0.7 })))) continue;
+    crates.push({ x, z, y: heightAt(x, z) + 0.46, a: cg() * 6.28, k: 0.75 + cg() * 0.35 });
+  }
+
+  return { spec: S, terrain: T, trees, rocks, places, items, beacon, goal, folk, crates, hero: { x: 0, z: 2 } };
+}
+
+// ---- physics and rules ----
+export function createSim(RAPIER, S, opts = {}) {
+  const L = layoutWorld(S), { R, waterY, heightAt, SEG } = L.terrain, R9 = RAPIER;
+  const world = new R9.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = STEP;
+
+  // ground: a heightfield sampled from the same terrain the renderer draws (index = row along z + column along x)
+  const N = SEG, heights = new Float32Array((N + 1) * (N + 1));
+  for (let ix = 0; ix <= N; ix++) for (let iz = 0; iz <= N; iz++) heights[iz + ix * (N + 1)] = heightAt(-R + (ix / N) * S.size, -R + (iz / N) * S.size);
+  world.createCollider(R9.ColliderDesc.heightfield(N, N, heights, { x: S.size, y: 1, z: S.size }).setFriction(0.8));
+
+  // buildings: their measured footprints, extruded from below the pad to two-thirds of their height
+  for (const p of L.places) {
+    const d = PLACES[p.kind], top = Math.min(d.h * 0.66, 6), pts = [];
+    for (const [x, z] of d.hull) pts.push(x, -1, z, x, top, z);
+    const c = R9.ColliderDesc.convexHull(new Float32Array(pts));
+    if (c) world.createCollider(c.setTranslation(p.x, p.y, p.z).setRotation(quatY(p.a)));
+  }
+  // tree trunks and rocks (rocks are the drawn dodecahedron, scaled and turned the same way)
+  for (const t of L.trees) {
+    const hh = (TREE_OF[S.biome] === "palm" ? 2.2 * 1.9 : 2.2) * t.k / 2;
+    world.createCollider(R9.ColliderDesc.cylinder(hh, Math.max(0.22, 0.3 * t.k)).setTranslation(t.x, t.y + hh, t.z));
+  }
+  for (const r of L.rocks) {
+    const q = quatEuler(r.ex, r.a, r.ez), pts = [];
+    for (const v of DODECA) pts.push(...rotate(q, [v[0] * r.k, v[1] * r.sy, v[2] * r.k]));
+    const c = R9.ColliderDesc.convexHull(new Float32Array(pts));
+    if (c) world.createCollider(c.setTranslation(r.x, r.y, r.z));
+  }
+  // crates: dynamic boxes that anyone can shove
+  const crates = L.crates.map((c) => {
+    const b = world.createRigidBody(R9.RigidBodyDesc.dynamic().setTranslation(c.x, c.y + 0.1, c.z).setRotation(quatY(c.a)).setLinearDamping(0.6).setAngularDamping(0.8));
+    world.createCollider(R9.ColliderDesc.cuboid(0.45 * c.k, 0.45 * c.k, 0.45 * c.k).setDensity(25).setFriction(0.7), b);
+    return { body: b, k: c.k };
+  });
+  // sensors: pickups and the beacon
+  const sensor = (desc, x, y, z) => world.createCollider(desc.setTranslation(x, y, z).setSensor(true).setActiveCollisionTypes(R9.ActiveCollisionTypes.ALL));
+  const items = L.items.map((it) => ({ ...it, taken: false, col: sensor(R9.ColliderDesc.ball(1.1), it.x, it.y, it.z) }));
+  const beacon = L.beacon && { ...L.beacon, col: sensor(R9.ColliderDesc.cylinder(10, 2.5), L.beacon.x, L.beacon.y + 10, L.beacon.z) };
+
+  // characters: kinematic capsules moved by one character controller
+  const ctl = world.createCharacterController(0.02);
+  ctl.enableAutostep(0.45, 0.25, true); ctl.enableSnapToGround(0.35);
+  ctl.setMaxSlopeClimbAngle((50 * Math.PI) / 180); ctl.setMinSlopeSlideAngle((60 * Math.PI) / 180);
+  ctl.setApplyImpulsesToDynamicBodies(true); ctl.setCharacterMass(70);
+  const body = (x, z) => {
+    const y = heightAt(x, z) + FEET + 0.05, b = world.createRigidBody(R9.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y, z));
+    const c = world.createCollider(R9.ColliderDesc.capsule(CAP_H, CAP_R).setFriction(0), b);
+    return { b, c, vy: 0, grounded: true, yaw: 0, speed: 0, prev: { x, y: y - FEET, z, yaw: 0 }, now: { x, y: y - FEET, z, yaw: 0 } };
+  };
+  const hero = body(L.hero.x, L.hero.z);
+  const folk = L.folk.map((f) => Object.assign(body(f.x, f.z), { ...f, wander: { x: f.x, z: f.z, t: 0 }, hitAt: -1, g: rng(f.outfit + 11) }));
+
+  const lim = R * 0.92, flags = R9.QueryFilterFlags.EXCLUDE_SENSORS;
+  const move = (a, dx, dz, jump) => {
+    if (jump && a.grounded) { a.vy = JUMP; a.grounded = false; }
+    a.vy = a.grounded && a.vy <= 0 ? -2 : a.vy - GRAVITY * STEP; // a small push down keeps it on the ground
+    ctl.computeColliderMovement(a.c, { x: dx, y: a.vy * STEP, z: dz }, flags);
+    const m = ctl.computedMovement(), p = a.b.translation();
+    let nx = p.x + m.x, ny = p.y + m.y, nz = p.z + m.z;
+    const d = Math.hypot(nx, nz); if (d > lim) { nx *= lim / d; nz *= lim / d; }
+    const floor = heightAt(nx, nz) + FEET - 0.6; if (ny < floor) { ny = floor + 0.6; a.vy = 0; } // never fall through the ground
+    a.grounded = ctl.computedGrounded();
+    if (a.grounded && a.vy < 0) a.vy = 0;
+    a.b.setNextKinematicTranslation({ x: nx, y: ny, z: nz });
+    const h = Math.hypot(nx - p.x, nz - p.z);
+    a.speed = h / STEP;
+    if (h > 1e-4 && Math.hypot(dx, dz) > 1e-4) { const want = Math.atan2(dx, dz) + Math.PI; let t = want - a.yaw; t = Math.atan2(Math.sin(t), Math.cos(t)); a.yaw += t * Math.min(1, STEP * 12); }
+  };
+  const turnTo = (a, x, z, rate) => { const want = Math.atan2(x - a.now.x, z - a.now.z) + Math.PI; a.yaw += Math.atan2(Math.sin(want - a.yaw), Math.cos(want - a.yaw)) * Math.min(1, STEP * rate); };
+
+  const sight = L.goal.type === "survive" ? Infinity : 22; // raiders in a survive world come for you from anywhere
+  let t = 0, acc = 0, hp = 100, got = 0, left = L.goal.type === "survive" ? L.goal.time : 0, over = null;
+  const events = [];
+  const end = (won) => { if (over) return; over = won ? "won" : "lost"; events.push({ type: over }); };
+
+  function step(input) {
+    t += STEP;
+    if (!over) {
+      const mx = input.x || 0, mz = input.z || 0, mag = Math.min(1, Math.hypot(mx, mz)), sp = (input.run ? RUN : WALK) * STEP;
+      move(hero, mag ? (mx / Math.hypot(mx, mz)) * mag * sp : 0, mag ? (mz / Math.hypot(mx, mz)) * mag * sp : 0, !!input.jump);
+    } else move(hero, 0, 0, false);
+    const h = hero.now;
+    for (const a of folk) {
+      const toHero = Math.hypot(h.x - a.now.x, h.z - a.now.z);
+      let tx = null, tz = null, sp = 1.6;
+      if (a.mood === "hostile" && toHero < sight && !over) { tx = h.x; tz = h.z; sp = 3.6; if (toHero < 1.4 && t - a.hitAt > 0.8) { a.hitAt = t; hp -= 12; events.push({ type: "hit", hp }); } }
+      else if (a.mood === "guard") { if (toHero < 10) turnTo(a, h.x, h.z, 4); }
+      else { a.wander.t -= STEP; if (a.wander.t <= 0) a.wander = { x: a.home.x + (a.g() - 0.5) * 18, z: a.home.z + (a.g() - 0.5) * 18, t: 3 + a.g() * 5 }; tx = a.wander.x; tz = a.wander.z; }
+      let dx = 0, dz = 0;
+      if (tx != null) { const ex = tx - a.now.x, ez = tz - a.now.z, d = Math.hypot(ex, ez); if (d > (a.mood === "hostile" ? 1.1 : 0.8)) { dx = (ex / d) * sp * STEP; dz = (ez / d) * sp * STEP; } }
+      move(a, dx, dz, false);
+    }
+    world.step();
+    for (const a of [hero, ...folk]) { a.prev = a.now; const p = a.b.translation(); a.now = { x: p.x, y: p.y - FEET, z: p.z, yaw: a.yaw }; }
+    if (!over) {
+      for (const it of items) if (!it.taken && world.intersectionPair(hero.c, it.col)) { it.taken = true; got++; events.push({ type: "collect", got }); }
+      if (L.goal.type === "collect" && got >= items.length) end(true);
+      if (beacon && world.intersectionPair(hero.c, beacon.col)) end(true);
+      if (L.goal.type === "survive") { left -= STEP; if (left <= 0) end(true); }
+      if (hero.now.y < waterY - 0.6) hp -= STEP * (S.biome === "volcanic" ? 60 : 8);
+      if (hp <= 0) end(false);
+    }
+  }
+
+  return {
+    layout: L, heightAt, waterY, R,
+    /** Advance by a frame's real time in fixed steps; returns how far into the next step the frame is (0..1). */
+    advance(dt, input = {}) {
+      acc = Math.min(acc + dt, STEP * 8); // a slow frame catches up to 8 steps, then the world slows rather than stalls
+      while (acc >= STEP) { step(input); acc -= STEP; }
+      return acc / STEP;
+    },
+    step,
+    events: () => events.splice(0),
+    hero, folk, items, beacon,
+    crates: () => crates.map((c) => ({ p: c.body.translation(), q: c.body.rotation(), k: c.k })),
+    state: () => ({ t, hp, got, total: items.length, left, over, goal: L.goal.type }),
+    destroy() { world.free(); },
+  };
+}

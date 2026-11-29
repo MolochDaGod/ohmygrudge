@@ -1,13 +1,13 @@
 // The world spec: what ALE writes for a 3D world. It is data only. clean() clamps every field and drops anything the
 // runtime doesn't know, so a bad reply can never break the world; fromIdea() builds one from the sentence when ALE
 // can't answer. Same spec, same world.
-import { PLACES, RACES, BIOMES } from "./world.js";
+import { PLACES, RACES, BIOME_NAMES } from "./sim.js"; // sim.js has no DOM, so specs can be read on a server too
 
 const pickOf = (list, v, d) => (list.includes(v) ? v : d);
 const num = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 const int = (v, lo, hi, d) => Math.round(num(v, lo, hi, d));
 const text = (v, max, d) => String(v ?? d).replace(/\s+/g, " ").trim().slice(0, max) || d;
-const KINDS = Object.keys(PLACES), RACE = Object.keys(RACES), BIOME = Object.keys(BIOMES);
+const KINDS = Object.keys(PLACES), RACE = Object.keys(RACES), BIOME = BIOME_NAMES;
 
 export function clean(s) {
   s = s && typeof s === "object" ? s : {};
@@ -33,7 +33,7 @@ export function clean(s) {
     size, hills: num(s.hills, 0, 1, 0.45), water: num(s.water, 0, 1, 0.2), fog: num(s.fog, 0, 1, 0.3),
     hero,
     places, folk,
-    scatter: { trees: int(sc.trees, 0, 400, 120), rocks: int(sc.rocks, 0, 160, 40), bushes: int(sc.bushes, 0, 60, 20) },
+    scatter: { trees: int(sc.trees, 0, 400, 120), rocks: int(sc.rocks, 0, 160, 40), bushes: int(sc.bushes, 0, 60, 20), crates: int(sc.crates, 0, 40, 8) },
     goal: { type, count: int(g.count, 3, 20, 8), item: pickOf(["ember", "crystal", "coin"], g.item, "ember"), time: int(g.time, 30, 300, 90) },
   };
 }
@@ -59,7 +59,7 @@ export function fromIdea(idea, seed) {
     biome, hero, seed, sky: has("night", "dark") ? "night" : has("dusk", "sunset") ? "dusk" : "day",
     hills: has("mountain", "hill", "peak") ? 0.85 : 0.45, water: biome === "island" ? 0.8 : biome === "desert" ? 0.05 : 0.25, fog: has("fog", "mist") ? 0.7 : 0.3,
     places, folk: [{ race: hero, count: town ? 4 : 2, mood: "wander" }, ...(fight ? [{ race: foe, count: 5, mood: "hostile" }] : [{ race: foe, count: 2, mood: "guard" }])],
-    scatter: { trees: biome === "desert" ? 30 : 140, rocks: 45, bushes: biome === "desert" ? 6 : 24 }, goal,
+    scatter: { trees: biome === "desert" ? 30 : 140, rocks: 45, bushes: biome === "desert" ? 6 : 24, crates: town ? 14 : 6 }, goal,
   });
 }
 
@@ -75,7 +75,7 @@ Reply with only one JSON object in a \`\`\`json block, no prose before or after.
  "hero": one of ${RACE.join(", ")},
  "places": up to 10 of {"kind": one of ${KINDS.join(", ")}, "x": -60..60, "z": -60..60, "turn": degrees} (not within 10 of 0,0: that's the spawn),
  "folk": up to 3 of {"race": one of ${RACE.join(", ")}, "count": 1-6, "mood": "wander" | "guard" | "hostile"},
- "scatter": {"trees": 0-300, "rocks": 0-120, "bushes": 0-50},
+ "scatter": {"trees": 0-300, "rocks": 0-120, "bushes": 0-50, "crates": 0-30 (wooden crates anyone can push)},
  "goal": {"type": "collect" | "reach" | "survive", "count": 3-15, "item": "ember" | "crystal" | "coin", "time": 45-180}}
 Group buildings into a believable settlement. Hostile folk make it dangerous; survive goals need hostile folk.`;
 

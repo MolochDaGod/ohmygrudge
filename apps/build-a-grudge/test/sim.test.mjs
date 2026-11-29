@@ -1,0 +1,92 @@
+// The world simulation runs in Node exactly as in the browser (that is what lets a room server run it).
+// Run: node --test apps/build-a-grudge/test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import RAPIER from "../vendor/rapier/rapier.mjs";
+import { createSim, layoutWorld, PLACES, STEP } from "../js/sim.js";
+import { clean, fromIdea } from "../js/worldspec.js";
+
+await RAPIER.init({});
+const run = (sim, secs, input) => { for (let i = 0; i < Math.round(secs / STEP); i++) sim.step(typeof input === "function" ? input() : input || {}); };
+const flat = (extra) => clean({ biome: "meadow", hero: "human", seed: 77, size: 120, hills: 0, water: 0, scatter: { trees: 0, rocks: 0, bushes: 0, crates: 0 }, places: [], folk: [], ...extra });
+const inside = (poly, x, z) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c; } return c; };
+
+test("the same spec lays out the same world", () => {
+  const s = fromIdea("a dwarf village, collect crystals", 4242);
+  assert.deepEqual(JSON.parse(JSON.stringify(layoutWorld(s), (k, v) => (typeof v === "function" ? undefined : v))), JSON.parse(JSON.stringify(layoutWorld(s), (k, v) => (typeof v === "function" ? undefined : v))));
+});
+
+test("the hero stands on the ground and stays on it", () => {
+  const sim = createSim(RAPIER, fromIdea("misty mountain forest", 9));
+  run(sim, 1);
+  const h = sim.hero.now;
+  assert.ok(sim.hero.grounded, "grounded");
+  assert.ok(Math.abs(h.y - sim.heightAt(h.x, h.z)) < 0.15, `feet at ${h.y}, ground at ${sim.heightAt(h.x, h.z)}`);
+  run(sim, 6, { x: 1, z: -0.3, run: true });
+  const g = sim.hero.now;
+  assert.ok(Math.hypot(g.x - h.x, g.z - h.z) > 10, "it walked");
+  assert.ok(g.y > sim.heightAt(g.x, g.z) - 0.3, "never sinks into the hills");
+  sim.destroy();
+});
+
+test("a jump goes up about a metre and lands", () => {
+  const sim = createSim(RAPIER, flat());
+  run(sim, 0.5);
+  const y0 = sim.hero.now.y; let top = y0;
+  for (let i = 0; i < 90; i++) { sim.step({ jump: i < 3 }); top = Math.max(top, sim.hero.now.y); }
+  assert.ok(top - y0 > 0.9 && top - y0 < 1.6, `rose ${top - y0}`);
+  assert.ok(sim.hero.grounded && Math.abs(sim.hero.now.y - y0) < 0.1, "landed");
+  sim.destroy();
+});
+
+test("buildings are solid: walking at one never gets inside its footprint", () => {
+  for (const kind of ["tavern", "tower-archer", "bakery"]) {
+    const sim = createSim(RAPIER, flat({ places: [{ kind, x: 0, z: -20, turn: 30 }] }));
+    const p = sim.layout.places[0], hull = PLACES[kind].hull.map(([x, z]) => [p.x + x * Math.cos(p.a) + z * Math.sin(p.a), p.z - x * Math.sin(p.a) + z * Math.cos(p.a)]);
+    for (let i = 0; i < 600; i++) { const h = sim.hero.now; sim.step({ x: p.x - h.x, z: p.z - h.z }); assert.ok(!inside(hull, sim.hero.now.x, sim.hero.now.z), `${kind}: inside at step ${i}`); }
+    const h = sim.hero.now;
+    assert.ok(Math.hypot(h.x - p.x, h.z - p.z) < 10, `${kind}: got close (${Math.hypot(h.x - p.x, h.z - p.z)})`);
+    sim.destroy();
+  }
+});
+
+test("the hero pushes crates", () => {
+  const sim = createSim(RAPIER, flat({ places: [{ kind: "hut", x: 0, z: -30 }], scatter: { trees: 0, rocks: 0, bushes: 0, crates: 6 } }));
+  run(sim, 1); // let them settle
+  const c0 = sim.crates()[0].p, start = { x: c0.x, z: c0.z };
+  run(sim, 8, () => ({ x: start.x - sim.hero.now.x, z: start.z - sim.hero.now.z }));
+  const c1 = sim.crates()[0].p;
+  assert.ok(Math.hypot(c1.x - start.x, c1.z - start.z) > 0.3, `crate moved ${Math.hypot(c1.x - start.x, c1.z - start.z)}`);
+  sim.destroy();
+});
+
+test("pickups count once each and the collect goal is won", () => {
+  const sim = createSim(RAPIER, flat({ goal: { type: "collect", count: 4, item: "coin" } }));
+  assert.equal(sim.items.length, 4);
+  for (const it of sim.items) for (let i = 0; i < 60 * 20 && !it.taken; i++) sim.step({ x: it.x - sim.hero.now.x, z: it.z - sim.hero.now.z, run: true });
+  const st = sim.state(), ev = sim.events().map((e) => e.type);
+  assert.equal(st.got, 4); assert.equal(st.over, "won");
+  assert.equal(ev.filter((t) => t === "collect").length, 4); assert.equal(ev.filter((t) => t === "won").length, 1);
+  sim.destroy();
+});
+
+test("hostile folk chase and hurt; a survive world can be lost", () => {
+  const sim = createSim(RAPIER, flat({ goal: { type: "survive", time: 120 }, folk: [{ race: "orc", count: 4, mood: "hostile" }] }));
+  run(sim, 60);
+  const st = sim.state();
+  assert.ok(sim.events().some((e) => e.type === "hit"), "they hit");
+  assert.equal(st.over, "lost");
+  sim.destroy();
+});
+
+test("nobody leaves the world", () => {
+  const sim = createSim(RAPIER, flat());
+  run(sim, 20, { x: 1, z: 0.2, run: true });
+  assert.ok(Math.hypot(sim.hero.now.x, sim.hero.now.z) <= sim.R * 0.92 + 0.01);
+  sim.destroy();
+});
+
+test("worlds saved before crates existed get none", () => {
+  const s = fromIdea("a camp", 3); delete s.scatter.crates;
+  assert.equal(layoutWorld(s).crates.length, 0);
+});
