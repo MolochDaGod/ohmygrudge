@@ -138,7 +138,8 @@ export function layoutWorld(S) {
       let s = null;
       const apart = (x, z) => folk.every((o) => Math.hypot(x - o.x, z - o.z) > 1); // nobody starts inside anybody
       if (home) for (let k = 0; k < 12 && !s; k++) { const x = home.x + (g() - 0.5) * 16, z = home.z + (g() - 0.5) * 16; if (Math.hypot(x, z) < R * 0.9 && heightAt(x, z) > waterY && clearOf(x, z, 1, withPlaces) && offPlaces(x, z, 0.5) && apart(x, z)) s = { x, z }; }
-      s ||= (() => { for (let k = 0; k < 30; k++) { const x = (g() * 2 - 1) * R * 0.9, z = (g() * 2 - 1) * R * 0.9; if (free(x, z, 1) && clearOf(x, z, 1, withPlaces) && offPlaces(x, z, 1) && apart(x, z)) return { x, z }; } return { x: 20, z: 20 }; })();
+      s ||= (() => { for (let k = 0; k < 200; k++) { const x = (g() * 2 - 1) * R * 0.9, z = (g() * 2 - 1) * R * 0.9; if (free(x, z, 1) && clearOf(x, z, 1, withPlaces) && offPlaces(x, z, 1) && apart(x, z)) return { x, z }; } return null; })();
+      if (!s) continue; // nowhere clear to stand: leave this one out rather than stack people or put them in a wall
       folk.push({ race: f.race, mood: f.mood, armed: f.mood !== "wander", outfit: id, home: s, x: s.x, z: s.z });
     }
   });
