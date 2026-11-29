@@ -1,7 +1,8 @@
 import { STARTERS } from "../engine/starters.js";
 import { createPlayer } from "./player.js";
 import { askAle, pickGame } from "./ale.js";
-import { makeGame, madeGames, keepGame, forgetGame } from "./maker.js";
+import { makeGame, makeWorld, madeGames, keepGame, forgetGame } from "./maker.js";
+import { createWorld } from "./world.js";
 import { ingest, session, startLogin, signOut } from "./auth.js";
 
 const PENDING = "bag.pending";
@@ -63,9 +64,10 @@ function playtest(stage, code) {
   });
 }
 
-async function make(text) {
+async function make(text, mode = sessionStorage.getItem("bag.mode") || "world") {
   if (!session().signedIn) {
     sessionStorage.setItem(PENDING, text);
+    sessionStorage.setItem("bag.mode", mode);
     startLogin();
     return;
   }
@@ -86,6 +88,16 @@ async function make(text) {
     if (v) v.textContent = msg;
     if (t && made?.title) t.textContent = made.title;
   };
+  if (mode === "world") {
+    // a 3D world: ALE lays it out as a spec, world.js builds it from Grudge models
+    const v = document.getElementById("veil"); if (v) v.textContent = "ALE is laying out your world.";
+    const made = await makeWorld(text, { onStep: step });
+    const row = keepGame(made);
+    sessionStorage.setItem("bag.speech", made.say || made.promise || "Here's your world. Tell me what to change.");
+    making = false;
+    location.hash = "#/play/" + row.id;
+    return;
+  }
   try {
     const game = await makeGame(text, { onStep: step, playtest: (code) => playtest(stage, code) });
     const row = keepGame(game);
@@ -110,21 +122,26 @@ function home() {
   view.innerHTML = `
     <section class="hero">
       <p class="kicker">Grudge Studio</p>
-      <h1>Say the game. It starts here.</h1>
+      <h1>Say the world. It starts here.</h1>
       <form class="ask" id="make">
-        <label class="sr" for="idea">The game</label>
-        <input id="idea" name="idea" maxlength="240" placeholder="A jump across a dark forge" required autocomplete="off">
+        <label class="sr" for="idea">The world or game</label>
+        <input id="idea" name="idea" maxlength="240" placeholder="An orc camp on a snowy ridge, collect the crystals" required autocomplete="off">
         <button type="submit">Make it</button>
+        <fieldset class="mode"><legend class="sr">What to make</legend>
+          <label><input type="radio" name="mode" value="world" checked> 3D world</label>
+          <label><input type="radio" name="mode" value="game"> 2D arcade</label>
+        </fieldset>
       </form>
       ${rail()}
       <p class="quiet">${signed
-        ? "ALE writes a new game from your sentence, playtests it, fixes what breaks, then opens it in this room."
+        ? "ALE lays out a 3D world from your sentence and builds it from Grudge Studio's own characters and buildings. Pick 2D arcade for a quick canvas game."
         : "Sign in with Grudge ID. That is the only step before ALE builds."}</p>
     </section>`;
   view.querySelector("#make").addEventListener("submit", (e) => {
     e.preventDefault();
-    const text = new FormData(e.target).get("idea");
-    void make(String(text || ""));
+    const f = new FormData(e.target), mode = f.get("mode") === "game" ? "game" : "world";
+    sessionStorage.setItem("bag.mode", mode);
+    void make(String(f.get("idea") || ""), mode);
   });
 }
 
@@ -153,10 +170,18 @@ async function play(id) {
         <span>${speech ? escapeHtml(speech) : escapeHtml(game.description || "")}</span>
       </div>
       ${game.made ? `<button type="button" class="leave" id="forget">Remove</button>` : ""}
-      <a class="walk" href="https://builder.grudge-studio.com/">Walk this in 3D</a>
+      ${game.kind === "world" ? "" : `<a class="walk" href="https://builder.grudge-studio.com/">Walk this in 3D</a>`}
     </footer>`;
   document.getElementById("forget")?.addEventListener("click", () => { forgetGame(game.id); location.hash = "#/"; });
   const stage = document.getElementById("stage");
+  if (game.kind === "world" && game.spec) {
+    try {
+      player = await createWorld(stage, game.spec, { onRestart: () => play(id) });
+    } catch (e) {
+      stage.textContent = "This device couldn't open a 3D world (WebGL is off or unsupported).";
+    }
+    return;
+  }
   player = await createPlayer(stage, game.code, { id: game.id });
   player.focus();
 }

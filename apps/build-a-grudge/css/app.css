@@ -151,3 +151,24 @@ form.ask button, .go {
 .stage .veil { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 3; margin: 0; padding: 8px 14px; border-radius: 999px; background: rgba(8, 6, 5, .82); color: #f4e9d8; font-size: 14px; max-width: 90%; text-align: center; }
 .rail .label { opacity: .6; margin-right: .5em; font-size: .85em; text-transform: uppercase; letter-spacing: .12em; }
 .dock button.leave { background: none; border: 1px solid currentColor; border-radius: 6px; color: inherit; cursor: pointer; padding: 4px 10px; }
+
+/* 3D worlds: the canvas fills the stage; the HUD is text over it */
+.world { position: absolute; inset: 0; outline: none; touch-action: none; }
+.world canvas { display: block; }
+.world-hud { position: absolute; left: 14px; top: 12px; display: grid; gap: 6px; pointer-events: none; text-shadow: 0 1px 3px #000; }
+.wh-title { font-family: Fraunces, serif; font-size: 20px; color: var(--gold); }
+.wh-goal { font-size: 15px; color: var(--paper); }
+.wh-hp { width: 180px; height: 8px; border-radius: 4px; background: #0009; border: 1px solid #f6c94566; overflow: hidden; }
+.wh-hp i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #e0442a, #f6c945); transition: width .2s; }
+.wh-keys { font-size: 12px; color: var(--mute); }
+.world-end { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; background: #07060499; }
+.world-end h2 { margin: 0; font-family: Fraunces, serif; font-size: 40px; color: var(--gold); }
+.world-end.lost h2 { color: #ff8a6a; }
+.world-end p { margin: 0; color: var(--paper); max-width: 36ch; }
+.world-end button { justify-self: center; padding: 10px 22px; border-radius: 999px; border: 0; background: var(--gold); color: #120c05; font-weight: 700; cursor: pointer; }
+form.ask .mode { flex-basis: 100%; display: flex; gap: 18px; border: 0; padding: 6px 2px 0; margin: 0; color: var(--mute); font-size: 14px; }
+form.ask .mode label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+form.ask .mode input { accent-color: var(--gold); }
+form.ask { flex-wrap: wrap; }
+form.ask #idea { flex: 1; width: auto; min-width: 0; }
+form.ask .mode input { width: auto; }
