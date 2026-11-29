@@ -13,6 +13,23 @@ let making = false;
 
 ingest();
 
+// Every view is built from elements: text goes in as text, so nothing a writer or a saved game says can run.
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "href") { if (/^(https?:|#|\/)/.test(String(v))) el.setAttribute(k, v); }
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  const add = (kid) => { if (kid == null || kid === false) return; if (Array.isArray(kid)) kid.forEach(add); else el.append(kid instanceof Node ? kid : String(kid)); };
+  kids.forEach(add);
+  return el;
+}
+const show = (...els) => view.replaceChildren(...els);
+
 function gameById(id) {
   return STARTERS.find((g) => g.id === id) || madeGames().find((g) => g.id === id) || null;
 }
@@ -25,28 +42,22 @@ function destroyPlayer() {
 }
 
 function shell() {
-  const s = session();
-  nav.innerHTML = `
-    <a href="#/">Make</a>
-    <a href="#/talk">ALE</a>
-    <a href="#/learn">How it plays</a>
-    ${s.signedIn
-      ? `<button type="button" id="out">Sign out</button>`
-      : `<button type="button" id="in">Sign in</button>`}
-  `;
-  document.getElementById("in")?.addEventListener("click", startLogin);
-  document.getElementById("out")?.addEventListener("click", () => { signOut(); route(); });
-  const here = location.hash.split("?")[0] || "#/";
-  for (const a of nav.querySelectorAll("a")) {
-    if (a.getAttribute("href") === here) a.setAttribute("aria-current", "page");
-  }
+  const signed = session().signedIn, here = location.hash.split("?")[0] || "#/";
+  const link = (href, text) => h("a", { href, text, "aria-current": href === here ? "page" : null });
+  nav.replaceChildren(
+    link("#/", "Make"), link("#/talk", "ALE"), link("#/learn", "How it plays"),
+    signed
+      ? h("button", { type: "button", text: "Sign out", onclick: () => { signOut(); route(); } })
+      : h("button", { type: "button", text: "Sign in", onclick: startLogin }));
 }
 
 function rail() {
-  const links = (list) => list.map((g) => `<a href="#/play/${escapeHtml(g.id)}">${escapeHtml(g.title)}</a>`).join("<span aria-hidden='true'>·</span>");
+  const links = (list) => list.flatMap((g, i) => [i ? h("span", { "aria-hidden": "true", text: "·" }) : null, h("a", { href: "#/play/" + encodeURIComponent(g.id), text: g.title })]);
   const mine = madeGames();
-  return (mine.length ? `<p class="rail mine"><span class="label">Made here</span>${links(mine.slice(0, 8))}</p>` : "")
-    + `<p class="rail"><span class="label">Starters</span>${links(STARTERS)}</p>`;
+  return [
+    mine.length ? h("p", { class: "rail mine" }, h("span", { class: "label", text: "Made here" }), links(mine.slice(0, 8))) : null,
+    h("p", { class: "rail" }, h("span", { class: "label", text: "Starters" }), links(STARTERS)),
+  ];
 }
 
 // One bot run of a game in the stage. Resolves with the bot's report, or { error } when the game throws.
@@ -76,21 +87,17 @@ async function make(text, mode = sessionStorage.getItem("bag.mode") || "world") 
   destroyPlayer();
   document.body.classList.add("playing");
   location.hash = "#/make";
-  view.innerHTML = `
-    <div class="stage testing" id="stage"><p class="veil" id="veil">ALE is writing your game.</p></div>
-    <footer class="dock">
-      <div><a class="leave" href="#/">Leave</a><strong id="mk-title">New game</strong><span id="mk-step">${escapeHtml(text)}</span></div>
-    </footer>`;
-  const stage = document.getElementById("stage");
+  const veil = h("p", { class: "veil", text: mode === "world" ? "ALE is laying out your world." : "ALE is writing your game." });
+  const stage = h("div", { class: "stage testing", id: "stage" }, veil);
+  const title = h("strong", { text: mode === "world" ? "New world" : "New game" }), stepText = h("span", { text });
+  show(stage, h("footer", { class: "dock" }, h("div", null, h("a", { class: "leave", href: "#/", text: "Leave" }), title, stepText)));
   const step = (_k, msg, made) => {
-    const el = document.getElementById("mk-step"), v = document.getElementById("veil"), t = document.getElementById("mk-title");
-    if (el) el.textContent = msg;
-    if (v) v.textContent = msg;
-    if (t && made?.title) t.textContent = made.title;
+    stepText.textContent = msg;
+    veil.textContent = msg;
+    if (made?.title) title.textContent = made.title;
   };
   if (mode === "world") {
     // a 3D world: ALE lays it out as a spec, world.js builds it from Grudge models
-    const v = document.getElementById("veil"); if (v) v.textContent = "ALE is laying out your world.";
     const made = await makeWorld(text, { onStep: step });
     const row = keepGame(made);
     sessionStorage.setItem("bag.speech", made.say || made.promise || "Here's your world. Tell me what to change.");
@@ -119,34 +126,25 @@ function home() {
   destroyPlayer();
   document.body.classList.remove("playing");
   const signed = session().signedIn;
-  view.innerHTML = `
-    <section class="hero">
-      <p class="kicker">Grudge Studio</p>
-      <h1>Say the world. It starts here.</h1>
-      <form class="ask" id="make">
-        <label class="sr" for="idea">The world or game</label>
-        <input id="idea" name="idea" maxlength="240" placeholder="An orc camp on a snowy ridge, collect the crystals" required autocomplete="off">
-        <button type="submit">Make it</button>
-        <fieldset class="mode"><legend class="sr">What to make</legend>
-          <label><input type="radio" name="mode" value="world" checked> 3D world</label>
-          <label><input type="radio" name="mode" value="game"> 2D arcade</label>
-        </fieldset>
-      </form>
-      ${rail()}
-      <p class="quiet">${signed
-        ? "ALE lays out a 3D world from your sentence and builds it from Grudge Studio's own characters and buildings. Pick 2D arcade for a quick canvas game."
-        : "Sign in with Grudge ID. That is the only step before ALE builds."}</p>
-    </section>`;
-  view.querySelector("#make").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const f = new FormData(e.target), mode = f.get("mode") === "game" ? "game" : "world";
-    sessionStorage.setItem("bag.mode", mode);
-    void make(String(f.get("idea") || ""), mode);
-  });
-}
-
-function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const radio = (value, label, checked) => h("label", null, h("input", { type: "radio", name: "mode", value, checked }), " " + label);
+  const form = h("form", { class: "ask", id: "make", onsubmit: (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target), mode = f.get("mode") === "game" ? "game" : "world";
+      sessionStorage.setItem("bag.mode", mode);
+      void make(String(f.get("idea") || ""), mode);
+    } },
+    h("label", { class: "sr", for: "idea", text: "The world or game" }),
+    h("input", { id: "idea", name: "idea", maxlength: "240", placeholder: "An orc camp on a snowy ridge, collect the crystals", required: true, autocomplete: "off" }),
+    h("button", { type: "submit", text: "Make it" }),
+    h("fieldset", { class: "mode" }, h("legend", { class: "sr", text: "What to make" }), radio("world", "3D world", true), radio("game", "2D arcade", false)));
+  show(h("section", { class: "hero" },
+    h("p", { class: "kicker", text: "Grudge Studio" }),
+    h("h1", { text: "Say the world. It starts here." }),
+    form,
+    rail(),
+    h("p", { class: "quiet", text: signed
+      ? "ALE lays out a 3D world from your sentence and builds it from Grudge Studio's own characters and buildings. Pick 2D arcade for a quick canvas game."
+      : "Sign in with Grudge ID. That is the only step before ALE builds." })));
 }
 
 async function play(id) {
@@ -154,26 +152,18 @@ async function play(id) {
   document.body.classList.remove("playing");
   if (!game) {
     destroyPlayer();
-    view.innerHTML = `<section class="hero"><h1>That game is not here.</h1><p><a class="go" href="#/">Back</a></p></section>`;
+    show(h("section", { class: "hero" }, h("h1", { text: "That game is not here." }), h("p", null, h("a", { class: "go", href: "#/", text: "Back" }))));
     return;
   }
   const speech = sessionStorage.getItem("bag.speech") || "";
   sessionStorage.removeItem("bag.speech");
   destroyPlayer();
   document.body.classList.add("playing");
-  view.innerHTML = `
-    <div class="stage" id="stage"></div>
-    <footer class="dock">
-      <div>
-        <a class="leave" href="#/">Leave</a>
-        <strong>${escapeHtml(game.title)}</strong>
-        <span>${speech ? escapeHtml(speech) : escapeHtml(game.description || "")}</span>
-      </div>
-      ${game.made ? `<button type="button" class="leave" id="forget">Remove</button>` : ""}
-      ${game.kind === "world" ? "" : `<a class="walk" href="https://builder.grudge-studio.com/">Walk this in 3D</a>`}
-    </footer>`;
-  document.getElementById("forget")?.addEventListener("click", () => { forgetGame(game.id); location.hash = "#/"; });
-  const stage = document.getElementById("stage");
+  const stage = h("div", { class: "stage", id: "stage" });
+  show(stage, h("footer", { class: "dock" },
+    h("div", null, h("a", { class: "leave", href: "#/", text: "Leave" }), h("strong", { text: game.title }), h("span", { text: speech || game.description || "" })),
+    game.made ? h("button", { type: "button", class: "leave", text: "Remove", onclick: () => { forgetGame(game.id); location.hash = "#/"; } }) : null,
+    game.kind === "world" ? null : h("a", { class: "walk", href: "https://builder.grudge-studio.com/", text: "Walk this in 3D" })));
   if (game.kind === "world" && game.spec) {
     try {
       player = await createWorld(stage, game.spec, { onRestart: () => play(id) });
@@ -189,49 +179,42 @@ async function play(id) {
 function talk() {
   destroyPlayer();
   document.body.classList.remove("playing");
-  const signed = session().signedIn;
-  view.innerHTML = `
-    <section class="hero">
-      <p class="kicker">ALE</p>
-      <h1>Tell me the game.</h1>
-      <p class="quiet">${signed
-        ? "I answer in everyday English. The game opens in this room."
-        : "Sign in with Grudge ID. That is the only step."}</p>
-      <form id="talk">
-        <label class="sr" for="line">Message</label>
-        <textarea id="line" name="line" maxlength="500" placeholder="Make a small dodge game" required></textarea>
-        <div class="rail"><button class="go" type="submit">Send</button></div>
-      </form>
-      <div id="reply"></div>
-    </section>`;
-  view.querySelector("#talk").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const line = String(new FormData(e.target).get("line") || "");
-    if (!session().signedIn) {
-      sessionStorage.setItem(PENDING, line);
-      startLogin();
-      return;
-    }
-    const box = document.getElementById("reply");
-    box.innerHTML = `<p class="speech">Working on it.</p>`;
-    const speech = await askAle(line);
-    box.innerHTML = `<p class="speech">${escapeHtml(speech)}</p><p class="rail"><button class="go" type="button" id="build">Make this world</button><button class="go" type="button" id="build2d">Make a 2D game</button></p>`;
-    document.getElementById("build").addEventListener("click", () => void make(line, "world"));
-    document.getElementById("build2d").addEventListener("click", () => void make(line, "game"));
-  });
+  const signed = session().signedIn, box = h("div", { id: "reply" });
+  const form = h("form", { id: "talk", onsubmit: async (e) => {
+      e.preventDefault();
+      const line = String(new FormData(e.target).get("line") || "");
+      if (!session().signedIn) {
+        sessionStorage.setItem(PENDING, line);
+        startLogin();
+        return;
+      }
+      box.replaceChildren(h("p", { class: "speech", text: "Working on it." }));
+      const speech = await askAle(line);
+      box.replaceChildren(
+        h("p", { class: "speech", text: speech }),
+        h("p", { class: "rail" },
+          h("button", { class: "go", type: "button", text: "Make this world", onclick: () => void make(line, "world") }),
+          h("button", { class: "go", type: "button", text: "Make a 2D game", onclick: () => void make(line, "game") })));
+    } },
+    h("label", { class: "sr", for: "line", text: "Message" }),
+    h("textarea", { id: "line", name: "line", maxlength: "500", placeholder: "An elf village by a lake, find the beacon", required: true }),
+    h("div", { class: "rail" }, h("button", { class: "go", type: "submit", text: "Send" })));
+  show(h("section", { class: "hero" },
+    h("p", { class: "kicker", text: "ALE" }),
+    h("h1", { text: "Tell me the world." }),
+    h("p", { class: "quiet", text: signed ? "I answer in everyday English. The world opens in this room." : "Sign in with Grudge ID. That is the only step." }),
+    form, box));
 }
 
 function learn() {
   destroyPlayer();
   document.body.classList.remove("playing");
-  view.innerHTML = `
-    <section class="hero">
-      <p class="kicker">How it plays</p>
-      <h1>Play starts in the first moment.</h1>
-      <p>ALE is the companion. You are the player. Heroes and bags stay on your Grudge account.</p>
-      <p class="quiet">When the game in this room is the one you meant, open the builder and walk it.</p>
-      <p class="rail"><a href="https://builder.grudge-studio.com/">Open the builder</a></p>
-    </section>`;
+  show(h("section", { class: "hero" },
+    h("p", { class: "kicker", text: "How it plays" }),
+    h("h1", { text: "Play starts in the first moment." }),
+    h("p", { text: "Say a world and ALE lays it out: the land, the weather, a settlement of Grudge buildings, your hero and the folk around them, and a goal. You walk it in 3D straight away." }),
+    h("p", { class: "quiet", text: "WASD or arrows move, Shift runs, Space jumps, drag to look. On a phone, the left thumb moves and the right thumb looks. Heroes and bags stay on your Grudge account." }),
+    h("p", { class: "rail" }, h("a", { href: "https://builder.grudge-studio.com/", text: "Open the full 3D builder" }))));
 }
 
 function route() {
@@ -240,7 +223,7 @@ function route() {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const page = parts[0] || "";
   if (page === "make") { if (!making) location.hash = "#/"; return; }
-  if (page === "play") void play(parts[1]);
+  if (page === "play") void play(decodeURIComponent(parts[1] || ""));
   else if (page === "talk") talk();
   else if (page === "learn") learn();
   else home();
