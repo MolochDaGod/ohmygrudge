@@ -246,3 +246,13 @@ test("a world never ends won with the hero down", () => {
     sim.destroy();
   }
 });
+
+test("nobody starts on top of the hero", () => {
+  // a tavern at (0, 10) used to let one of its guards start about 0.3 m from the hero
+  let checked = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const L = layoutWorld(flat({ seed, places: [{ kind: "tavern", x: 0, z: 10 }], folk: [{ race: "dwarf", count: 6, mood: "guard" }, { race: "elf", count: 6, mood: "wander" }] }));
+    for (const f of L.folk) { checked++; assert.ok(Math.hypot(f.x - L.hero.x, f.z - L.hero.z) > 3.5, `seed ${seed}: someone starts ${Math.hypot(f.x - L.hero.x, f.z - L.hero.z).toFixed(2)} m from the hero`); }
+  }
+  assert.ok(checked > 200);
+});

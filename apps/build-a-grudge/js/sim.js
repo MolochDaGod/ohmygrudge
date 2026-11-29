@@ -137,6 +137,18 @@ export function layoutWorld(S) {
   // people and crates also keep clear of small rocks (which are solid too, but never kept trees and items apart)
   const withPlaces = [...solids, ...rocks.filter((r) => r.k <= 1).map((r) => ({ x: r.x, z: r.z, r: r.k * 0.95 }))], offPlaces = (x, z, r) => feet.every((f) => edgeDistance(f, x, z) > r + 0.4);
 
+  // the hero starts at (0, 2) unless a big building reaches over the spawn: then the nearest clear ground
+  // (searched in rings, with no random draws, so nothing else in the world moves)
+  let hero = { x: 0, z: 2 };
+  if (!offPlaces(hero.x, hero.z, 0.8)) {
+    hero = null;
+    for (let d = 1; d <= 30 && !hero; d++) for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * Math.PI * 2, x = Math.sin(a) * d, z = 2 + Math.cos(a) * d;
+      if (offPlaces(x, z, 0.8) && heightAt(x, z) > waterY + 0.2 && Math.hypot(x, z) < R * 0.9) { hero = { x, z }; break; }
+    }
+    hero ||= { x: 0, z: 2 };
+  }
+
   // folk: each has its own generators (outfit, spawn, wander), so load order and model details never move anyone
   const folk = [];
   S.folk.forEach((f, gi) => {
@@ -144,7 +156,7 @@ export function layoutWorld(S) {
       const id = S.seed * 31 + i * 97 + f.race.length + gi * 7919, g = rng(id + 1);
       const home = places.length && f.mood !== "hostile" ? places[Math.floor(g() * places.length)] : null;
       let s = null;
-      const apart = (x, z) => folk.every((o) => Math.hypot(x - o.x, z - o.z) > 1); // nobody starts inside anybody
+      const apart = (x, z) => Math.hypot(x - hero.x, z - hero.z) > 3.5 && folk.every((o) => Math.hypot(x - o.x, z - o.z) > 1); // nobody starts inside anybody, or on the hero (other players spawn within 2.5 m)
       if (home) for (let k = 0; k < 12 && !s; k++) { const x = home.x + (g() - 0.5) * 16, z = home.z + (g() - 0.5) * 16; if (Math.hypot(x, z) < R * 0.9 && heightAt(x, z) > waterY && clearOf(x, z, 1, withPlaces) && offPlaces(x, z, 0.5) && apart(x, z)) s = { x, z }; }
       s ||= (() => { for (let k = 0; k < 200; k++) { const x = (g() * 2 - 1) * R * 0.9, z = (g() * 2 - 1) * R * 0.9; if (free(x, z, 1) && clearOf(x, z, 1, withPlaces) && offPlaces(x, z, 1) && apart(x, z)) return { x, z }; } return null; })();
       if (!s) continue; // nowhere clear to stand: leave this one out rather than stack people or put them in a wall
@@ -159,18 +171,6 @@ export function layoutWorld(S) {
     const x = p ? p.x + (cg() - 0.5) * (PLACES[p.kind].r * 2 + 8) : (cg() * 2 - 1) * R * 0.6, z = p ? p.z + (cg() - 0.5) * (PLACES[p.kind].r * 2 + 8) : (cg() * 2 - 1) * R * 0.6;
     if (Math.hypot(x, z) < 4 || Math.hypot(x, z) > R * 0.88 || heightAt(x, z) < waterY + 0.3 || !clearOf(x, z, 0.8, withPlaces) || !offPlaces(x, z, 0.8) || folk.some((f) => Math.hypot(x - f.x, z - f.z) < 1.5) || !clearOf(x, z, 0.5, crates.map((c) => ({ ...c, r: 0.7 })))) continue;
     crates.push({ x, z, y: heightAt(x, z) + 0.46, a: cg() * 6.28, k: 0.75 + cg() * 0.35 });
-  }
-
-  // the hero starts at (0, 2) unless a big building reaches over the spawn: then the nearest clear ground
-  // (searched in rings, with no random draws, so nothing else in the world moves)
-  let hero = { x: 0, z: 2 };
-  if (!offPlaces(hero.x, hero.z, 0.8)) {
-    hero = null;
-    for (let d = 1; d <= 30 && !hero; d++) for (let k = 0; k < 24; k++) {
-      const a = (k / 24) * Math.PI * 2, x = Math.sin(a) * d, z = 2 + Math.cos(a) * d;
-      if (offPlaces(x, z, 0.8) && heightAt(x, z) > waterY + 0.2 && Math.hypot(x, z) < R * 0.9) { hero = { x, z }; break; }
-    }
-    hero ||= { x: 0, z: 2 };
   }
 
   return { spec: S, terrain: T, trees, rocks, places, items, beacon, goal, steps, folk, crates, hero };
