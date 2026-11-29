@@ -1,17 +1,19 @@
 import { STARTERS } from "../engine/starters.js";
 import { createPlayer } from "./player.js";
 import { askAle, pickGame } from "./ale.js";
+import { makeGame, madeGames, keepGame, forgetGame } from "./maker.js";
 import { ingest, session, startLogin, signOut } from "./auth.js";
 
 const PENDING = "bag.pending";
 const view = document.querySelector("main");
 const nav = document.querySelector("nav");
 let player = null;
+let making = false;
 
 ingest();
 
 function gameById(id) {
-  return STARTERS.find((g) => g.id === id) || null;
+  return STARTERS.find((g) => g.id === id) || madeGames().find((g) => g.id === id) || null;
 }
 
 function destroyPlayer() {
@@ -40,7 +42,25 @@ function shell() {
 }
 
 function rail() {
-  return `<p class="rail">${STARTERS.map((g) => `<a href="#/play/${g.id}">${g.title}</a>`).join("<span aria-hidden='true'>·</span>")}</p>`;
+  const links = (list) => list.map((g) => `<a href="#/play/${escapeHtml(g.id)}">${escapeHtml(g.title)}</a>`).join("<span aria-hidden='true'>·</span>");
+  const mine = madeGames();
+  return (mine.length ? `<p class="rail mine"><span class="label">Made here</span>${links(mine.slice(0, 8))}</p>` : "")
+    + `<p class="rail"><span class="label">Starters</span>${links(STARTERS)}</p>`;
+}
+
+// One bot run of a game in the stage. Resolves with the bot's report, or { error } when the game throws.
+function playtest(stage, code) {
+  destroyPlayer();
+  return new Promise((done) => {
+    let over = false;
+    const finish = (r) => { if (over) return; over = true; clearTimeout(t); done(r); };
+    const t = setTimeout(() => finish(null), 9000);
+    createPlayer(stage, code, {
+      bot: true,
+      onTest: (r) => finish(r),
+      onError: (d) => finish({ error: d.message, line: d.line }),
+    }).then((p) => { player = p; });
+  });
 }
 
 async function make(text) {
@@ -49,12 +69,38 @@ async function make(text) {
     startLogin();
     return;
   }
-  const id = pickGame(text);
-  const game = gameById(id);
-  let speech = "I started a game you can play now.";
-  try { speech = await askAle(text); } catch { /* the game still starts */ }
-  sessionStorage.setItem("bag.speech", speech);
-  location.hash = "#/play/" + game.id;
+  if (making) return;
+  making = true;
+  destroyPlayer();
+  document.body.classList.add("playing");
+  location.hash = "#/make";
+  view.innerHTML = `
+    <div class="stage testing" id="stage"><p class="veil" id="veil">ALE is writing your game.</p></div>
+    <footer class="dock">
+      <div><a class="leave" href="#/">Leave</a><strong id="mk-title">New game</strong><span id="mk-step">${escapeHtml(text)}</span></div>
+    </footer>`;
+  const stage = document.getElementById("stage");
+  const step = (_k, msg, made) => {
+    const el = document.getElementById("mk-step"), v = document.getElementById("veil"), t = document.getElementById("mk-title");
+    if (el) el.textContent = msg;
+    if (v) v.textContent = msg;
+    if (t && made?.title) t.textContent = made.title;
+  };
+  try {
+    const game = await makeGame(text, { onStep: step, playtest: (code) => playtest(stage, code) });
+    const row = keepGame(game);
+    sessionStorage.setItem("bag.speech", game.passed
+      ? (game.say || game.promise || "Here it is. Tell me what to change.")
+      : `It runs, but one check still fails: ${game.why} Try it, then tell me what to change.`);
+    making = false;
+    location.hash = "#/play/" + row.id;
+  } catch {
+    // ALE couldn't write a playable game this time: open the closest starter, as the room always did, and say so
+    making = false;
+    destroyPlayer();
+    sessionStorage.setItem("bag.speech", "I couldn't finish a new game for that just now, so here's the closest one you can play. Ask again in a moment and I'll write it.");
+    location.hash = "#/play/" + pickGame(text);
+  }
 }
 
 function home() {
@@ -72,7 +118,7 @@ function home() {
       </form>
       ${rail()}
       <p class="quiet">${signed
-        ? "You are signed in. ALE answers in everyday English, then the game opens in this room."
+        ? "ALE writes a new game from your sentence, playtests it, fixes what breaks, then opens it in this room."
         : "Sign in with Grudge ID. That is the only step before ALE builds."}</p>
     </section>`;
   view.querySelector("#make").addEventListener("submit", (e) => {
@@ -103,11 +149,13 @@ async function play(id) {
     <footer class="dock">
       <div>
         <a class="leave" href="#/">Leave</a>
-        <strong>${game.title}</strong>
-        <span>${speech ? escapeHtml(speech) : escapeHtml(game.description)}</span>
+        <strong>${escapeHtml(game.title)}</strong>
+        <span>${speech ? escapeHtml(speech) : escapeHtml(game.description || "")}</span>
       </div>
+      ${game.made ? `<button type="button" class="leave" id="forget">Remove</button>` : ""}
       <a class="walk" href="https://builder.grudge-studio.com/">Walk this in 3D</a>
     </footer>`;
+  document.getElementById("forget")?.addEventListener("click", () => { forgetGame(game.id); location.hash = "#/"; });
   const stage = document.getElementById("stage");
   player = await createPlayer(stage, game.code, { id: game.id });
   player.focus();
@@ -142,8 +190,8 @@ function talk() {
     const box = document.getElementById("reply");
     box.innerHTML = `<p class="speech">Working on it.</p>`;
     const speech = await askAle(line);
-    const id = pickGame(line);
-    box.innerHTML = `<p class="speech">${escapeHtml(speech)}</p><p class="rail"><a href="#/play/${id}">Play it</a></p>`;
+    box.innerHTML = `<p class="speech">${escapeHtml(speech)}</p><p class="rail"><button class="go" type="button" id="build">Make this game</button></p>`;
+    document.getElementById("build").addEventListener("click", () => void make(line));
   });
 }
 
@@ -165,6 +213,7 @@ function route() {
   const hash = location.hash || "#/";
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const page = parts[0] || "";
+  if (page === "make") { if (!making) location.hash = "#/"; return; }
   if (page === "play") void play(parts[1]);
   else if (page === "talk") talk();
   else if (page === "learn") learn();

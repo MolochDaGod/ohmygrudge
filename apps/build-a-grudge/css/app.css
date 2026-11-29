@@ -144,3 +144,10 @@ form.ask button, .go {
   form.ask button { align-self: flex-start; padding: 8px 0 12px; }
   .dock { flex-direction: column; }
 }
+
+/* ALE making a game: the bot plays under a veil, so the player's clicks don't count as the bot's. */
+.stage.testing { position: relative; }
+.stage.testing::after { content: ""; position: absolute; inset: 0; z-index: 2; }
+.stage .veil { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 3; margin: 0; padding: 8px 14px; border-radius: 999px; background: rgba(8, 6, 5, .82); color: #f4e9d8; font-size: 14px; max-width: 90%; text-align: center; }
+.rail .label { opacity: .6; margin-right: .5em; font-size: .85em; text-transform: uppercase; letter-spacing: .12em; }
+.dock button.leave { background: none; border: 1px solid currentColor; border-radius: 6px; color: inherit; cursor: pointer; padding: 4px 10px; }
