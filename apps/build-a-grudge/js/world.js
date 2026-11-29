@@ -90,7 +90,7 @@ function dress(model, pick, armed = true) {
 }
 // The kit ships without animations. Its rig is a 3ds Max biped (Bip001 …), so limbs are swung by hand.
 function rigOf(model) {
-  const b = {}; model.traverse((o) => { if (o.isBone || /^Bip001/.test(o.name)) b[o.name.replace(/[\s_]+/g, " ")] = o; }); // GLTFLoader writes "Bip001_L_Thigh"
+  const b = {}; model.traverse((o) => { if (o.isBone || o.name.startsWith("Bip001")) b[o.name.replace(/[\s_]+/g, " ")] = o; }); // GLTFLoader writes "Bip001_L_Thigh"
   const pick = (n) => b[`Bip001 ${n}`] || null, out = {};
   for (const k of ["L Thigh", "R Thigh", "L Calf", "R Calf", "L UpperArm", "R UpperArm", "Spine"]) { const o = pick(k); if (o) out[k] = { o, q: o.quaternion.clone() }; }
   return out;
