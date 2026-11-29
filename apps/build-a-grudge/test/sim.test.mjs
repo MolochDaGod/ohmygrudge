@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import RAPIER from "../vendor/rapier/rapier.mjs";
 import { createSim, layoutWorld, PLACES, STEP } from "../js/sim.js";
-import { clean, fromIdea } from "../js/worldspec.js";
+import { clean, fromIdea, readSpec } from "../js/worldspec.js";
 
 await RAPIER.init({});
 const run = (sim, secs, input) => { for (let i = 0; i < Math.round(secs / STEP); i++) sim.step(typeof input === "function" ? input() : input || {}); };
@@ -312,4 +312,19 @@ test("only the five kept quest steps can bring in raiders", () => {
   const S = clean({ biome: "meadow", hero: "human", folk: [{ race: "elf", count: 2, mood: "wander" }], places: [{ kind: "tavern", x: 20, z: 0 }],
     quest: [{ do: "visit", place: "tavern" }, { do: "talk", race: "elf" }, { do: "visit", place: "tavern" }, { do: "talk", race: "elf" }, { do: "reach" }, { do: "defeat" }] });
   assert.ok(!S.folk.some((f) => f.mood === "hostile"), "no raiders for a peaceful quest");
+});
+
+test("a strike reaches across, not up a cliff", () => {
+  const sim = createSim(RAPIER, flat({ folk: [{ race: "orc", count: 1, mood: "guard" }] }));
+  const [orc] = sim.folk;
+  walkTo(sim, () => orc.now.x, () => orc.now.z, 1.6); face(sim, orc.now.x, orc.now.z);
+  orc.now = { ...orc.now, y: orc.now.y + 3 }; // as if on a ledge 3 m up
+  sim.step({ attack: 1 });
+  assert.ok(!sim.events().some((e) => e.type === "struck"), "no hit 3 m up");
+  sim.destroy();
+});
+
+test("a writer's world in a wrapper keeps its name and description", () => {
+  const S = readSpec('{"world":{"name":"Dwarven Haven","description":"A fortified town","biome":"forest","hero":"dwarf"}}');
+  assert.equal(S.title, "Dwarven Haven"); assert.equal(S.promise, "A fortified town");
 });

@@ -148,7 +148,9 @@ export function readSpec(reply) {
   const t = String(reply || ""), m = /```(?:json)?\s*(\{[\s\S]*?\})\s*```/i.exec(t) || /^\s*(\{[\s\S]*\})\s*$/.exec(t);
   if (!m) return null;
   let o; try { o = JSON.parse(m[1]); } catch { return null; }
-  if (o && typeof o.world === "object") o = o.world;
+  if (o && o.world && typeof o.world === "object") o = { ...o, ...o.world };
   if (!o || typeof o !== "object" || !BIOME.includes(o.biome) || !(RACE.includes(o.hero) || Array.isArray(o.places))) return null;
-  return clean(o);
+  // a writer's own names for the title and promise still count
+  const named = (v) => (typeof v === "string" && v.trim() ? v : undefined);
+  return clean({ ...o, title: named(o.title) ?? named(o.name), promise: named(o.promise) ?? named(o.description) });
 }

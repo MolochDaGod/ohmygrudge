@@ -284,7 +284,7 @@ export function createSim(RAPIER, S) {
     folk.forEach((a, i) => {
       if (!alive(a)) return;
       const dx = a.now.x - h.x, dz = a.now.z - h.z, d = Math.hypot(dx, dz);
-      if (d > 2.4 || (d > 0.6 && (dx * fx + dz * fz) / d < 0.35)) return; // in reach and in front
+      if (d > 2.4 || Math.abs(a.now.y - h.y) > 1.6 || (d > 0.6 && (dx * fx + dz * fz) / d < 0.35)) return; // in reach (across and up or down) and in front
       a.hp -= 20; a.push = { x: (dx / (d || 1)) * 7, z: (dz / (d || 1)) * 7, t: 0.22 };
       events.push({ type: "struck", who: i, hp: Math.max(0, a.hp) });
       if (a.mood !== "hostile" && a.mood !== "flee") a.mood = "hostile"; // hit someone and they fight back
@@ -341,7 +341,7 @@ export function createSim(RAPIER, S) {
       });
       if (a.push) { a.push.t -= STEP; move(a, a.push.x * STEP, a.push.z * STEP, false, false); if (a.push.t <= 0) a.push = null; return; } // knocked back
       let tx = null, tz = null, sp = 1.6;
-      if (a.mood === "hostile" && toHero < sight && !over) { tx = h.x; tz = h.z; sp = 3.6; if (toHero < 1.4 && t - a.hitAt > 0.8) { a.hitAt = t; hp -= 12; events.push({ type: "hit", hp, from: i }); } }
+      if (a.mood === "hostile" && toHero < sight && !over) { tx = h.x; tz = h.z; sp = 3.6; if (toHero < 1.4 && Math.abs(a.now.y - h.y) < 1.6 && t - a.hitAt > 0.8) { a.hitAt = t; hp -= 12; events.push({ type: "hit", hp, from: i }); } }
       else if (a.mood === "flee") { const d = toHero || 1; tx = a.now.x + ((a.now.x - h.x) / d) * 6; tz = a.now.z + ((a.now.z - h.z) / d) * 6; sp = 4; if (toHero > 25) a.mood = "wander"; }
       else if (a.mood === "guard") { if (toHero < 10) turnTo(a, h.x, h.z, 4); }
       else { a.wander.t -= STEP; if (a.wander.t <= 0) a.wander = { x: a.home.x + (a.g() - 0.5) * 18, z: a.home.z + (a.g() - 0.5) * 18, t: 3 + a.g() * 5 }; tx = a.wander.x; tz = a.wander.z; }

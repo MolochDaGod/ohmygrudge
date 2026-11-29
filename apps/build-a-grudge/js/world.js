@@ -295,11 +295,11 @@ export async function createWorld(container, spec, hooks = {}) {
   wrap.addEventListener("pointermove", (e) => {
     if (stick && e.pointerId === stick.id) { stick.dx = Math.max(-1, Math.min(1, (e.clientX - stick.x) / 50)); stick.dy = Math.max(-1, Math.min(1, (e.clientY - stick.y) / 50)); return; }
     if (!drag || e.pointerId !== drag.id) return;
-    yaw -= (e.clientX - drag.x) * 0.005; pitch = Math.min(1.1, Math.max(0.05, pitch + (e.clientY - drag.y) * 0.004)); drag.x = e.clientX; drag.y = e.clientY; // keep where and when it started, so a click with a little jitter still strikes
+    yaw -= (e.clientX - drag.x) * 0.005; pitch = Math.min(1.1, Math.max(0.05, pitch + (e.clientY - drag.y) * 0.004)); drag.x = e.clientX; drag.y = e.clientY; drag.far = Math.max(drag.far || 0, Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy)); // keep where and when it started, and how far it went, so a jittery click strikes and a look out and back doesn't
   });
   const lift = (e) => {
     if (stick && e.pointerId === stick.id) stick = null;
-    if (drag && e.pointerId === drag.id) { if (e.type === "pointerup" && drag.mouse && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6 && performance.now() - drag.at < 350) strikes++; drag = null; } // a click strikes; a drag looks
+    if (drag && e.pointerId === drag.id) { if (e.type === "pointerup" && drag.mouse && Math.max(drag.far || 0, Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy)) < 6 && performance.now() - drag.at < 350) strikes++; drag = null; } // a click strikes; a drag looks
   };
   wrap.addEventListener("pointerup", lift); wrap.addEventListener("pointercancel", lift);
 
