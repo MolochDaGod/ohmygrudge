@@ -351,14 +351,15 @@ export function createSim(RAPIER, S, opts = {}) {
     world.step();
     for (const a of [...heroes, ...folk]) { if (a.gone || a.dead) continue; a.prev = a.now; const p = a.b.translation(); a.now = { x: p.x, y: p.y - FEET, z: p.z, yaw: a.yaw }; }
     if (!over) {
-      for (const it of items) if (!it.taken) for (const h of up()) if (world.intersectionPair(h.c, it.col)) { it.taken = true; got++; events.push({ type: "collect", got, by: h.id }); break; }
-      while (!over && stepDone(L.steps[stepAt])) nextStep();
+      // heroes brought down this step are down before the goal is checked: if that's everyone, the world is lost
       for (const h of heroes) {
         if (h.down) continue;
         if (h.now.y < waterY - 0.6) h.hp -= STEP * (S.biome === "volcanic" ? 60 : 8);
         if (h.hp <= 0) { h.hp = 0; h.down = t + 6; events.push({ type: "down", by: h.id }); }
       }
       if (heroes.length && heroes.every((h) => h.down)) end(false); // alone, or everyone down at once
+      for (const it of items) if (!over && !it.taken) for (const h of up()) if (world.intersectionPair(h.c, it.col)) { it.taken = true; got++; events.push({ type: "collect", got, by: h.id }); break; }
+      while (!over && stepDone(L.steps[stepAt])) nextStep();
     }
   }
 
