@@ -36,18 +36,24 @@ for (const [n, idea] of IDEAS.entries()) {
     r.loadMs = await page.evaluate(async (idea) => {
       const { fromIdea } = await import("/js/worldspec.js"); const { createWorld } = await import("/js/world.js");
       const box = document.createElement("div"); box.style.cssText = "position:fixed;inset:0;z-index:99"; document.body.appendChild(box);
-      const t0 = performance.now(); window.W = await createWorld(box, fromIdea(idea, 1234), {}); return Math.round(performance.now() - t0);
+      window.SPEC = fromIdea(idea, 1234); const t0 = performance.now(); window.W = await createWorld(box, SPEC, {}); return Math.round(performance.now() - t0);
     }, idea);
     const before = await page.evaluate(() => W.report());
     await page.keyboard.down("KeyW"); await page.waitForTimeout(2500); await page.keyboard.up("KeyW"); await page.waitForTimeout(500);
-    const after = await page.evaluate(() => W.report());
+    const after = await page.evaluate(async () => {
+      const r = W.report(), { layoutWorld } = await import("/js/sim.js"); // the same terrain the world stands on
+      return { ...r, ground: layoutWorld(SPEC).terrain.heightAt(r.heroAt.x, r.heroAt.z) };
+    });
     r.models = after.models; r.failed = after.failed; r.frames = after.frames;
     r.moved = Math.hypot(after.heroAt.x - before.heroAt.x, after.heroAt.z - before.heroAt.z);
     const shot = join(OUT, `world-${n + 1}.png`); await page.screenshot({ path: shot }); r.shot = shot;
     const problems = [];
     if (!after.started || !after.hero) problems.push("the world didn't start");
-    if (r.moved < 1) problems.push(`the hero moved only ${r.moved.toFixed(2)} m`);
-    if (!after.grounded && after.heroAt.y > -1) problems.push("the hero isn't on the ground");
+    if (!Number.isFinite(r.moved) || r.moved < 1) problems.push(`the hero moved only ${r.moved} m`);
+    // feet within half a metre of the terrain under them: not sunk into it, not left in the air
+    const above = after.heroAt.y - after.ground;
+    if (!Number.isFinite(above) || above < -0.5) problems.push(`the hero is ${Number.isFinite(above) ? (-above).toFixed(2) + " m into" : "lost from"} the ground`);
+    else if (!after.grounded && above > 0.5) problems.push(`the hero is ${above.toFixed(2)} m off the ground`);
     if (errors.length) problems.push(`${errors.length} page error(s)`);
     r.problems = problems; r.ok = !problems.length;
   } catch (e) { r.problems = [String(e.message || e)]; }
