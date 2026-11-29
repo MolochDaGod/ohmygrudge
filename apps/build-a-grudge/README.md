@@ -31,11 +31,15 @@ Make defaults to a **3D world**. ALE writes a small world spec (biome, sky, terr
 
 The layout is seeded and pure: the same spec places every tree, rock, crate, item and person in the same spot, whatever order the models load in. Raiders in a survive world hunt the hero from anywhere; elsewhere hostile folk give chase within 22 m.
 
+<<<<<<< HEAD
 ### Loading
 
 `js/assets.js` is one queue for the page: at most six downloads at once, with progress counted in bytes. Each model and clip is parsed once and shared by every world after that, so Play again starts at once; a world's teardown frees only what that world made. A world shows a progress bar until everything it needs has arrived. The CDN answers a missing path with an HTML page rather than a 404, so anything that doesn't parse counts as failed: a missing building or person is left out of the physics as well as the picture.
 
 Run the simulation tests with `node --test apps/build-a-grudge/test/*.test.mjs` from the repository root (simulation and asset queue).
+=======
+Run the simulation tests with `node --test apps/build-a-grudge/test/*.test.mjs` from the repository root.
+>>>>>>> origin/main
 
 The spec is data, never code: `clean()` clamps every field and drops unknown names. When no writer answers, `fromIdea()` builds a spec from the sentence's keywords. Controls: WASD or arrows, Shift to run, Space to jump, drag to look. On touch screens the left half is a thumbstick and the right half looks.
 
