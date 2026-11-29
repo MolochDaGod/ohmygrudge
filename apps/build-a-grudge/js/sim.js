@@ -136,8 +136,9 @@ export function layoutWorld(S) {
       const id = S.seed * 31 + i * 97 + f.race.length + gi * 7919, g = rng(id + 1);
       const home = places.length && f.mood !== "hostile" ? places[Math.floor(g() * places.length)] : null;
       let s = null;
-      if (home) for (let k = 0; k < 12 && !s; k++) { const x = home.x + (g() - 0.5) * 16, z = home.z + (g() - 0.5) * 16; if (Math.hypot(x, z) < R * 0.9 && heightAt(x, z) > waterY && clearOf(x, z, 1, withPlaces) && offPlaces(x, z, 0.5)) s = { x, z }; }
-      s ||= (() => { for (let k = 0; k < 30; k++) { const x = (g() * 2 - 1) * R * 0.9, z = (g() * 2 - 1) * R * 0.9; if (free(x, z, 1) && clearOf(x, z, 1, withPlaces) && offPlaces(x, z, 1)) return { x, z }; } return { x: 20, z: 20 }; })();
+      const apart = (x, z) => folk.every((o) => Math.hypot(x - o.x, z - o.z) > 1); // nobody starts inside anybody
+      if (home) for (let k = 0; k < 12 && !s; k++) { const x = home.x + (g() - 0.5) * 16, z = home.z + (g() - 0.5) * 16; if (Math.hypot(x, z) < R * 0.9 && heightAt(x, z) > waterY && clearOf(x, z, 1, withPlaces) && offPlaces(x, z, 0.5) && apart(x, z)) s = { x, z }; }
+      s ||= (() => { for (let k = 0; k < 30; k++) { const x = (g() * 2 - 1) * R * 0.9, z = (g() * 2 - 1) * R * 0.9; if (free(x, z, 1) && clearOf(x, z, 1, withPlaces) && offPlaces(x, z, 1) && apart(x, z)) return { x, z }; } return { x: 20, z: 20 }; })();
       folk.push({ race: f.race, mood: f.mood, armed: f.mood !== "wander", outfit: id, home: s, x: s.x, z: s.z });
     }
   });
@@ -147,7 +148,7 @@ export function layoutWorld(S) {
   for (let i = 0, tries = 0; crates.length < n && tries < n * 20; tries++) {
     const p = places.length ? places[i++ % places.length] : null;
     const x = p ? p.x + (cg() - 0.5) * (PLACES[p.kind].r * 2 + 8) : (cg() * 2 - 1) * R * 0.6, z = p ? p.z + (cg() - 0.5) * (PLACES[p.kind].r * 2 + 8) : (cg() * 2 - 1) * R * 0.6;
-    if (Math.hypot(x, z) < 4 || Math.hypot(x, z) > R * 0.88 || heightAt(x, z) < waterY + 0.3 || !clearOf(x, z, 0.8, withPlaces) || !offPlaces(x, z, 0.8) || !clearOf(x, z, 0.5, crates.map((c) => ({ ...c, r: 0.7 })))) continue;
+    if (Math.hypot(x, z) < 4 || Math.hypot(x, z) > R * 0.88 || heightAt(x, z) < waterY + 0.3 || !clearOf(x, z, 0.8, withPlaces) || !offPlaces(x, z, 0.8) || folk.some((f) => Math.hypot(x - f.x, z - f.z) < 1.5) || !clearOf(x, z, 0.5, crates.map((c) => ({ ...c, r: 0.7 })))) continue;
     crates.push({ x, z, y: heightAt(x, z) + 0.46, a: cg() * 6.28, k: 0.75 + cg() * 0.35 });
   }
 
