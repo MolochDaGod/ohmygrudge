@@ -227,8 +227,16 @@ export function createSim(RAPIER, S, opts = {}) {
     const c = world.createCollider(R9.ColliderDesc.capsule(CAP_H, CAP_R).setFriction(0), b);
     return { b, c, vy: 0, grounded: true, yaw: 0, speed: 0, prev: { x, y: y - FEET, z, yaw: 0 }, now: { x, y: y - FEET, z, yaw: 0 } };
   };
-  const hero = body(L.hero.x, L.hero.z);
+  // Heroes: one in a single-player world, one per player in a room. Each has its own health and purse.
+  const heroes = [], HERO_HP = 100;
+  const spawnAt = (n) => { const a = (n * 2.4) % (Math.PI * 2), r = n ? 2.5 : 0; return { x: L.hero.x + Math.sin(a) * r, z: L.hero.z + Math.cos(a) * r }; };
+  function addHero(id = "me") {
+    const at = spawnAt(heroes.length), h = Object.assign(body(at.x, at.z), { id, hp: HERO_HP, gold: 0, down: 0, swingAt: -9, lastSwing: 0, seq: 0 });
+    heroes.push(h); return h;
+  }
+  function removeHero(id) { const i = heroes.findIndex((h) => h.id === id); if (i < 0) return; world.removeRigidBody(heroes[i].b); heroes.splice(i, 1); }
   const folk = L.folk.map((f) => Object.assign(body(f.x, f.z), { ...f, wander: { x: f.x, z: f.z, t: 0 }, hitAt: -1, g: rng(f.outfit + 11) }));
+  if (!opts.noHero) addHero(opts.heroId || "me");
 
   const lim = R * 0.92, flags = R9.QueryFilterFlags.EXCLUDE_SENSORS;
   const move = (a, dx, dz, jump, turn = true) => {
@@ -244,23 +252,29 @@ export function createSim(RAPIER, S, opts = {}) {
     a.b.setNextKinematicTranslation({ x: nx, y: ny, z: nz });
     const h = Math.hypot(nx - p.x, nz - p.z);
     a.speed = h / STEP;
-    if (turn && Math.hypot(dx, dz) > 1e-6) { const want = Math.atan2(dx, dz) + Math.PI; let t = want - a.yaw; t = Math.atan2(Math.sin(t), Math.cos(t)); a.yaw += t * Math.min(1, STEP * 12); }
+    if (turn && Math.hypot(dx, dz) > 1e-6) { const want = Math.atan2(dx, dz) + Math.PI; let t = want - a.yaw; t = Math.atan2(Math.sin(t), Math.cos(t)); a.yaw += t * Math.min(1, STEP * 12); } // face where you mean to go, even against a wall
   };
   const turnTo = (a, x, z, rate) => { const want = Math.atan2(x - a.now.x, z - a.now.z) + Math.PI; a.yaw += Math.atan2(Math.sin(want - a.yaw), Math.cos(want - a.yaw)) * Math.min(1, STEP * rate); };
+  const steer = (h, input) => {
+    const mx = input.x || 0, mz = input.z || 0, len = Math.hypot(mx, mz), mag = Math.min(1, len), sp = (input.run ? RUN : WALK) * STEP;
+    move(h, len ? (mx / len) * mag * sp : 0, len ? (mz / len) * mag * sp : 0, !!input.jump);
+  };
 
   // ---- rules: combat, people's own behaviour, the quest ----
   const survive = L.steps.some((q) => q.do === "survive");
   const sight = survive ? Infinity : 22; // raiders in a survive world come for you from anywhere
-  let t = 0, acc = 0, hp = 100, got = 0, gold = 0, defeated = 0, over = null, swingAt = -9, lastSwing = 0;
-  let stepAt = 0, stepStart = 0, left = L.steps[0].do === "survive" ? L.steps[0].time : 0;
+  let t = 0, acc = 0, got = 0, defeated = 0, over = null;
+  let stepAt = 0, left = L.steps[0].do === "survive" ? L.steps[0].time : 0;
   const events = [];
   const end = (won) => { if (over) return; over = won ? "won" : "lost"; events.push({ type: over }); };
-  for (const a of folk) { a.hp = a.max = a.mood === "hostile" ? 40 : a.mood === "guard" ? 60 : 30; a.push = null; a.fired = new Set(); a.near = false; }
+  for (const a of folk) { a.hp = a.max = a.mood === "hostile" ? 40 : a.mood === "guard" ? 60 : 30; a.push = null; a.fired = new Set(); a.near = null; }
   const alive = (a) => !a.gone && !a.dead;
+  const up = () => heroes.filter((h) => !h.down);
+  const nearest = (a) => { let best = null, bd = Infinity; for (const h of up()) { const d = Math.hypot(h.now.x - a.now.x, h.now.z - a.now.z); if (d < bd) { bd = d; best = h; } } return [best, bd]; };
   const say = (i, text) => text && events.push({ type: "say", who: i, text });
   // A person's rules are data from the world spec, never code: when (start, near, hit, hurt) → do (say, chase,
   // flee, guard, wander, give). They run here, so they behave the same in a browser and on a room server.
-  const fire = (i, when) => {
+  const fire = (i, when, by) => {
     const a = folk[i];
     a.rules.forEach((r, k) => {
       if (r.when !== when || (r.once !== false && a.fired.has(k))) return;
@@ -268,80 +282,100 @@ export function createSim(RAPIER, S, opts = {}) {
       if (r.do === "say") say(i, r.text);
       else if (r.do === "chase") a.mood = "hostile";
       else if (r.do === "flee" || r.do === "guard" || r.do === "wander") a.mood = r.do;
-      else if (r.do === "give" && !over) { gold += r.gold || 0; events.push({ type: "gold", gold, from: i, amount: r.gold || 0 }); say(i, r.text); }
+      else if (r.do === "give" && !over && by) { by.gold += r.gold || 0; events.push({ type: "gold", gold: by.gold, by: by.id, from: i, amount: r.gold || 0 }); say(i, r.text); }
     });
   };
   folk.forEach((a, i) => fire(i, "start"));
-  const strike = () => {
-    events.push({ type: "swing" });
-    const h = hero.now, fx = -Math.sin(hero.yaw), fz = -Math.cos(hero.yaw); // the hero faces -Z at yaw 0
+  const strike = (hero) => {
+    events.push({ type: "swing", by: hero.id });
+    const h = hero.now, fx = -Math.sin(hero.yaw), fz = -Math.cos(hero.yaw); // a hero faces -Z at yaw 0
     folk.forEach((a, i) => {
       if (!alive(a)) return;
       const dx = a.now.x - h.x, dz = a.now.z - h.z, d = Math.hypot(dx, dz);
       if (d > 2.4 || (d > 0.6 && (dx * fx + dz * fz) / d < 0.35)) return; // in reach and in front
       a.hp -= 20; a.push = { x: (dx / (d || 1)) * 7, z: (dz / (d || 1)) * 7, t: 0.22 };
-      events.push({ type: "struck", who: i, hp: Math.max(0, a.hp) });
+      events.push({ type: "struck", who: i, hp: Math.max(0, a.hp), by: hero.id });
       if (a.mood !== "hostile" && a.mood !== "flee") a.mood = "hostile"; // hit someone and they fight back
-      fire(i, "hit");
-      if (a.hp <= a.max / 2) fire(i, "hurt");
+      fire(i, "hit", hero);
+      if (a.hp <= a.max / 2) fire(i, "hurt", hero);
       if (a.hp <= 0) {
         a.dead = true; world.removeRigidBody(a.b); defeated++;
-        const loot = a.rules.some((r) => r.do === "give") ? 0 : 5; gold += loot;
-        events.push({ type: "defeat", who: i, defeated, gold, amount: loot });
+        const loot = a.rules.some((r) => r.do === "give") ? 0 : 5; hero.gold += loot;
+        events.push({ type: "defeat", who: i, defeated, gold: hero.gold, amount: loot, by: hero.id });
       }
     });
   };
   const stepText = (q) => q.say || ({ visit: `Go to the ${q.place}`, talk: `Talk to the ${q.race}`, collect: "Gather them all", defeat: `Defeat ${q.count} raiders`, reach: "Reach the golden beacon", survive: "Survive" })[q.do] || "";
   const nextStep = () => {
-    stepAt++; stepStart = defeated;
+    stepAt++;
     if (stepAt >= L.steps.length) return end(true);
     const q = L.steps[stepAt]; if (q.do === "survive") left = q.time;
     events.push({ type: "step", index: stepAt, text: stepText(q) });
   };
   const stepDone = (q) => {
-    const h = hero.now;
     if (q.do === "collect") return got >= items.length;
-    if (q.do === "reach") return beacon && world.intersectionPair(hero.c, beacon.col);
+    if (q.do === "reach") return beacon && up().some((h) => world.intersectionPair(h.c, beacon.col));
     if (q.do === "survive") { left -= STEP; return left <= 0; }
     if (q.do === "defeat") return defeated >= q.count;
-    if (q.do === "visit") return L.places.some((p) => p.kind === q.place && Math.hypot(p.x - h.x, p.z - h.z) < PLACES[p.kind].r + 3);
-    if (q.do === "talk") { const i = folk.findIndex((a) => alive(a) && a.race === q.race && a.mood !== "hostile" && Math.hypot(a.now.x - h.x, a.now.z - h.z) < 2.6); if (i >= 0) { say(i, q.reply); return true; } }
+    if (q.do === "visit") return up().some((h) => L.places.some((p) => p.kind === q.place && Math.hypot(p.x - h.now.x, p.z - h.now.z) < PLACES[p.kind].r + 3));
+    if (q.do === "talk") for (const h of up()) { const i = folk.findIndex((a) => alive(a) && a.race === q.race && a.mood !== "hostile" && Math.hypot(a.now.x - h.now.x, a.now.z - h.now.z) < 2.6); if (i >= 0) { say(i, q.reply); return true; } }
     return false;
   };
 
-  function step(input) {
+  /** One fixed step. inputs: one input (the single-player hero) or { [heroId]: input } in a room. */
+  function step(inputs = {}) {
     t += STEP;
-    if (!over && input.attack && input.attack !== lastSwing) { lastSwing = input.attack; if (t - swingAt >= 0.55) { swingAt = t; strike(); } } // input.attack counts presses
-    if (!over) {
-      const mx = input.x || 0, mz = input.z || 0, mag = Math.min(1, Math.hypot(mx, mz)), sp = (input.run ? RUN : WALK) * STEP;
-      move(hero, mag ? (mx / Math.hypot(mx, mz)) * mag * sp : 0, mag ? (mz / Math.hypot(mx, mz)) * mag * sp : 0, !!input.jump);
-    } else move(hero, 0, 0, false);
-    const h = hero.now;
+    const solo = heroes.length === 1 && !(heroes[0].id in inputs);
+    for (const h of heroes) {
+      const input = (solo ? inputs : inputs[h.id]) || {};
+      if (input.seq) h.seq = input.seq;
+      if (h.down) { if (t >= h.down && !over) { h.down = 0; h.hp = 60; } else { move(h, 0, 0, false); continue; } } // back on their feet
+      if (!over && input.attack && input.attack !== h.lastSwing) { h.lastSwing = input.attack; if (t - h.swingAt >= 0.55) { h.swingAt = t; strike(h); } } // input.attack counts presses
+      if (!over) steer(h, input); else move(h, 0, 0, false);
+    }
     folk.forEach((a, i) => {
       if (!alive(a)) return;
-      const toHero = Math.hypot(h.x - a.now.x, h.z - a.now.z);
-      if (toHero < (a.rules.find((r) => r.when === "near")?.dist || 6)) { if (!a.near) { a.near = true; fire(i, "near"); } } else if (toHero > (a.rules.find((r) => r.when === "near")?.dist || 6) + 2) a.near = false;
+      const [h, toHero] = nearest(a);
+      const nearDist = a.rules.find((r) => r.when === "near")?.dist || 6;
+      if (h && toHero < nearDist) { if (!a.near) { a.near = h.id; fire(i, "near", h); } } else if (!h || toHero > nearDist + 2) a.near = null;
       if (a.push) { a.push.t -= STEP; move(a, a.push.x * STEP, a.push.z * STEP, false, false); if (a.push.t <= 0) a.push = null; return; } // knocked back
       let tx = null, tz = null, sp = 1.6;
-      if (a.mood === "hostile" && toHero < sight && !over) { tx = h.x; tz = h.z; sp = 3.6; if (toHero < 1.4 && t - a.hitAt > 0.8) { a.hitAt = t; hp -= 12; events.push({ type: "hit", hp, from: i }); } }
-      else if (a.mood === "flee") { const d = toHero || 1; tx = a.now.x + ((a.now.x - h.x) / d) * 6; tz = a.now.z + ((a.now.z - h.z) / d) * 6; sp = 4; if (toHero > 25) a.mood = "wander"; }
-      else if (a.mood === "guard") { if (toHero < 10) turnTo(a, h.x, h.z, 4); }
-      else { a.wander.t -= STEP; if (a.wander.t <= 0) a.wander = { x: a.home.x + (a.g() - 0.5) * 18, z: a.home.z + (a.g() - 0.5) * 18, t: 3 + a.g() * 5 }; tx = a.wander.x; tz = a.wander.z; }
+      if (h && a.mood === "hostile" && toHero < sight && !over) { tx = h.now.x; tz = h.now.z; sp = 3.6; if (toHero < 1.4 && t - a.hitAt > 0.8) { a.hitAt = t; h.hp -= 12; events.push({ type: "hit", hp: h.hp, from: i, to: h.id }); } }
+      else if (h && a.mood === "flee") { const d = toHero || 1; tx = a.now.x + ((a.now.x - h.now.x) / d) * 6; tz = a.now.z + ((a.now.z - h.now.z) / d) * 6; sp = 4; if (toHero > 25) a.mood = "wander"; }
+      else if (a.mood === "guard") { if (h && toHero < 10) turnTo(a, h.now.x, h.now.z, 4); }
+      else if (a.mood !== "hostile" && a.mood !== "flee") { a.wander.t -= STEP; if (a.wander.t <= 0) a.wander = { x: a.home.x + (a.g() - 0.5) * 18, z: a.home.z + (a.g() - 0.5) * 18, t: 3 + a.g() * 5 }; tx = a.wander.x; tz = a.wander.z; }
       let dx = 0, dz = 0;
       if (tx != null) { const ex = tx - a.now.x, ez = tz - a.now.z, d = Math.hypot(ex, ez); if (d > (a.mood === "hostile" ? 1.1 : 0.8)) { dx = (ex / d) * sp * STEP; dz = (ez / d) * sp * STEP; } }
       move(a, dx, dz, false);
     });
     world.step();
-    for (const a of [hero, ...folk]) { if (a.gone || a.dead) continue; a.prev = a.now; const p = a.b.translation(); a.now = { x: p.x, y: p.y - FEET, z: p.z, yaw: a.yaw }; }
+    for (const a of [...heroes, ...folk]) { if (a.gone || a.dead) continue; a.prev = a.now; const p = a.b.translation(); a.now = { x: p.x, y: p.y - FEET, z: p.z, yaw: a.yaw }; }
     if (!over) {
-      for (const it of items) if (!it.taken && world.intersectionPair(hero.c, it.col)) { it.taken = true; got++; events.push({ type: "collect", got }); }
+      for (const it of items) if (!it.taken) for (const h of up()) if (world.intersectionPair(h.c, it.col)) { it.taken = true; got++; events.push({ type: "collect", got, by: h.id }); break; }
       while (!over && stepDone(L.steps[stepAt])) nextStep();
-      if (hero.now.y < waterY - 0.6) hp -= STEP * (S.biome === "volcanic" ? 60 : 8);
-      if (hp <= 0) end(false);
+      for (const h of heroes) {
+        if (h.down) continue;
+        if (h.now.y < waterY - 0.6) h.hp -= STEP * (S.biome === "volcanic" ? 60 : 8);
+        if (h.hp <= 0) { h.hp = 0; h.down = t + 6; events.push({ type: "down", by: h.id }); }
+      }
+      if (heroes.length && heroes.every((h) => h.down)) end(false); // alone, or everyone down at once
     }
   }
 
-  return {
+  // What a room sends its players: every moving thing, rounded to the centimetre, and the shared state.
+  const r2 = (v) => Math.round(v * 100) / 100;
+  function snapshot() {
+    return {
+      time: r2(t),
+      heroes: heroes.map((h) => [h.id, r2(h.now.x), r2(h.now.y), r2(h.now.z), r2(h.yaw), r2(h.speed), h.grounded ? 1 : 0, Math.max(0, Math.round(h.hp)), h.gold, h.down ? 1 : 0, h.seq]),
+      folk: folk.map((a) => (a.gone ? 0 : [r2(a.now.x), r2(a.now.y), r2(a.now.z), r2(a.yaw), r2(a.speed), a.grounded ? 1 : 0, a.dead ? 1 : 0])),
+      crates: crates.map((c) => { const p = c.body.translation(), q = c.body.rotation(); return [r2(p.x), r2(p.y), r2(p.z), r2(q.x), r2(q.y), r2(q.z), r2(q.w)]; }),
+      items: items.map((it) => (it.taken ? 1 : 0)),
+      quest: { step: stepAt, left: r2(left), defeated, got, over },
+    };
+  }
+
+  const api = {
     layout: L, heightAt, waterY, R,
     /** Advance by a frame's real time in fixed steps; returns how far into the next step the frame is (0..1). */
     advance(dt, input = {}) {
@@ -349,14 +383,20 @@ export function createSim(RAPIER, S, opts = {}) {
       while (acc >= STEP) { step(input); acc -= STEP; }
       return acc / STEP;
     },
-    step,
+    step, snapshot, addHero, removeHero, heroes,
     events: () => events.splice(0),
     /** Takes out what the player can't see: a person or a building whose model failed to load. */
     dropFolk(i) { const a = folk[i]; if (a && !a.gone) { a.gone = true; if (!a.dead) world.removeRigidBody(a.b); } },
     dropPlace(i) { const c = placeCols[i]; if (c) { world.removeCollider(c, false); placeCols[i] = null; } },
-    hero, folk, items, beacon,
+    folk, items, beacon,
     crates: () => crates.map((c) => ({ p: c.body.translation(), q: c.body.rotation(), k: c.k })),
-    state: () => { const q = L.steps[Math.min(stepAt, L.steps.length - 1)]; return { t, hp, got, total: items.length, left, over, goal: q.do, step: stepAt, steps: L.steps.length, text: stepText(q), gold, defeated, need: q.do === "defeat" ? q.count : 0, swingAt }; },
+    state: (id) => {
+      const h = (id && heroes.find((x) => x.id === id)) || heroes[0] || { hp: 0, gold: 0, swingAt: -9 };
+      const q = L.steps[Math.min(stepAt, L.steps.length - 1)];
+      return { t, hp: h.hp, gold: h.gold, down: !!h.down, got, total: items.length, left, over, goal: q.do, step: stepAt, steps: L.steps.length, text: stepText(q), defeated, need: q.do === "defeat" ? q.count : 0, swingAt: h.swingAt, players: heroes.length };
+    },
     destroy() { world.free(); },
   };
+  Object.defineProperty(api, "hero", { get: () => heroes[0] }); // the single-player hero (a room's first)
+  return api;
 }
