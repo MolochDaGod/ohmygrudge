@@ -102,6 +102,15 @@ test("nobody and no crate starts inside a building", () => {
   assert.ok(checked > 500);
 });
 
+test("nobody and no crate starts inside a rock, however small", () => {
+  let checked = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const L = layoutWorld(fromIdea(seed % 2 ? "a rocky orc camp" : "a stony dwarf village", seed * 104729));
+    for (const f of [...L.folk, ...L.crates]) for (const r of L.rocks) { checked++; assert.ok(Math.hypot(f.x - r.x, f.z - r.z) > r.k + 0.3, `seed ${seed}: starts inside a rock (k ${r.k.toFixed(2)})`); }
+  }
+  assert.ok(checked > 1000);
+});
+
 test("a person or building whose model failed is taken out of the world", () => {
   const sim = createSim(RAPIER, flat({ places: [{ kind: "tavern", x: 0, z: -14 }], folk: [{ race: "orc", count: 1, mood: "hostile" }], goal: { type: "survive", time: 100 } }));
   sim.dropFolk(0); sim.dropPlace(0);
