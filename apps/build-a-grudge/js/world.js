@@ -337,7 +337,8 @@ export async function createWorld(container, spec, hooks = {}) {
   function bubble(who, text, gold = false) {
     if (!text) return;
     const el = document.createElement("div"); el.className = "bubble" + (gold ? " gold" : ""); el.textContent = text; talk.appendChild(el);
-    bubbles.push({ who, el, at: performance.now() / 1000 });
+    const lift = bubbles.filter((b) => b.who === who).length; // two lines at once from one person stack, not overlap
+    bubbles.push({ who, el, at: performance.now() / 1000, lift });
   }
   function drawBubbles(t) {
     const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
@@ -346,7 +347,7 @@ export async function createWorld(container, spec, hooks = {}) {
       if (!lk || age > 3.5) { b.el.remove(); bubbles.splice(i, 1); continue; }
       head.copy(lk.o.position); head.y += 2.3 + age * (b.el.classList.contains("gold") ? 0.4 : 0); head.project(camera);
       const off = head.z > 1 || Math.abs(head.x) > 1.1 || Math.abs(head.y) > 1.1;
-      b.el.style.display = off ? "none" : ""; b.el.style.transform = `translate(${((head.x + 1) / 2) * w}px, ${((1 - head.y) / 2) * h}px) translate(-50%, -100%)`;
+      b.el.style.display = off ? "none" : ""; b.el.style.transform = `translate(${((head.x + 1) / 2) * w}px, ${((1 - head.y) / 2) * h}px) translate(-50%, calc(-100% - ${b.lift * 34}px))`;
       b.el.style.opacity = String(Math.min(1, (3.5 - age) * 2));
     }
   }
