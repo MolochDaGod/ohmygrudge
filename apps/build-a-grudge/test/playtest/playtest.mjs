@@ -39,7 +39,11 @@ for (const [n, idea] of IDEAS.entries()) {
       window.SPEC = fromIdea(idea, 1234); const t0 = performance.now(); window.W = await createWorld(box, SPEC, {}); return Math.round(performance.now() - t0);
     }, idea);
     const before = await page.evaluate(() => W.report());
-    await page.keyboard.down("KeyW"); await page.waitForTimeout(2500); await page.keyboard.up("KeyW"); await page.waitForTimeout(500);
+    // walk for 2.5 s of the world's own time, however slowly this machine draws it (a CI runner can manage only a few
+    // frames a second with software WebGL, and each frame advances the world at most 0.1 s)
+    await page.keyboard.down("KeyW");
+    await page.waitForFunction((s0) => W.report().steps - s0 >= 150, before.steps, { timeout: 120_000, polling: 250 });
+    await page.keyboard.up("KeyW"); await page.waitForTimeout(500);
     const after = await page.evaluate(async () => {
       const r = W.report(), { layoutWorld } = await import("/js/sim.js"); // the same terrain the world stands on
       return { ...r, ground: layoutWorld(SPEC).terrain.heightAt(r.heroAt.x, r.heroAt.z) };
@@ -61,6 +65,7 @@ for (const [n, idea] of IDEAS.entries()) {
   } catch (e) { r.problems = [String(e.message || e)]; }
   results.push(r);
   console.log(`${r.ok ? "ok  " : "FAIL"} ${idea}${r.ok ? ` · loaded in ${r.loadMs} ms · walked ${r.moved.toFixed(1)} m · ${r.models} models` : ` · ${r.problems.join("; ")}`}`);
+  if (!r.ok && process.env.GITHUB_ACTIONS) console.log(`::error title=Playtest::${idea}: ${(r.problems || []).join("; ").replace(/\r?\n/g, " ")}`); // shows on the check run
   for (const e of errors) console.log("     " + e);
   if (r.noShot) console.log("     no screenshot: " + r.noShot);
   await page.close();

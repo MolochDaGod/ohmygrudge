@@ -323,7 +323,11 @@ export function createSim(RAPIER, S, opts = {}) {
     if (q.do === "reach") return beacon && up().some((h) => world.intersectionPair(h.c, beacon.col));
     if (q.do === "survive") { left -= STEP; return left <= 0; }
     if (q.do === "defeat") return defeated >= q.count || !folk.some((a) => a.raider && alive(a)); // no raiders left to fight (some never stood up): done
-    if (q.do === "visit") return up().some((h) => L.places.some((p) => p.kind === q.place && Math.hypot(p.x - h.now.x, p.z - h.now.z) < PLACES[p.kind].r + 3));
+    if (q.do === "visit") {
+      const there = L.places.filter((p) => p.kind === q.place && !p.gone);
+      if (!there.length) return true; // its model never loaded: move on rather than send the player to an empty spot
+      return up().some((h) => there.some((p) => Math.hypot(p.x - h.now.x, p.z - h.now.z) < PLACES[p.kind].r + 3));
+    }
     if (q.do === "talk") {
       const can = folk.filter((a) => alive(a) && a.race === q.race && a.mood !== "hostile");
       if (!can.length) return true; // nobody left to talk to: move on rather than strand the quest
@@ -473,7 +477,7 @@ export function createSim(RAPIER, S, opts = {}) {
     events: () => events.splice(0),
     /** Takes out what the player can't see: a person or a building whose model failed to load. */
     dropFolk(i) { const a = folk[i]; if (a && !a.gone) { a.gone = true; if (!a.dead) world.removeRigidBody(a.b); } },
-    dropPlace(i) { const c = placeCols[i]; if (c) { world.removeCollider(c, false); placeCols[i] = null; } },
+    dropPlace(i) { const c = placeCols[i]; if (c) { world.removeCollider(c, false); placeCols[i] = null; } if (L.places[i]) L.places[i].gone = true; },
     folk, items, beacon,
     crates: () => crates.map((c) => ({ p: c.body.translation(), q: c.body.rotation(), k: c.k })),
     state: (id = me) => {
