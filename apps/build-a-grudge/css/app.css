@@ -161,6 +161,10 @@ form.ask button, .go {
 .wh-hp { width: 180px; height: 8px; border-radius: 4px; background: #0009; border: 1px solid #f6c94566; overflow: hidden; }
 .wh-hp i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #e0442a, #f6c945); transition: width .2s; }
 .wh-keys { font-size: 12px; color: var(--mute); }
+.world-load { position: absolute; inset: 0; z-index: 2; display: grid; place-content: center; gap: 12px; text-align: center; background: #070604; color: #e9dcc0; }
+.world-load p { margin: 0; font-size: 15px; letter-spacing: .02em; }
+.world-load div { width: min(320px, 70vw); height: 6px; border-radius: 3px; background: #2a2418; overflow: hidden; }
+.world-load i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .2s; }
 .world-end { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; background: #07060499; }
 .world-end h2 { margin: 0; font-family: Fraunces, serif; font-size: 40px; color: var(--gold); }
 .world-end.lost h2 { color: #ff8a6a; }

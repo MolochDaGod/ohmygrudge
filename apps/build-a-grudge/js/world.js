@@ -3,12 +3,12 @@
 // Grudge Studio's own models on assets.grudge-studio.com: Toon RTS race characters (one outfit each, picked from
 // their modular kit), the orc settlement buildings, battle towers and bushes. Same spec, same world.
 import * as THREE from "../vendor/three/three.module.min.js";
-import { GLTFLoader } from "../vendor/three/GLTFLoader.js";
 import { clone as cloneSkinned } from "../vendor/three/SkeletonUtils.js";
 import { PLACES, RACES, TREE_OF, rng, createSim } from "./sim.js";
+import { loadModel, loadClip, loadTracker } from "./assets.js";
+import { Gait } from "./gait.js";
 export { PLACES, RACES };
 
-const CDN = "https://assets.grudge-studio.com";
 const raceUrl = (r) => `/asset-packs/toon-rts-characters/glb/characters/${RACES[r] || "human"}.glb`;
 const BUSH = "/models/nature/Bush_Common.glb";
 export const BIOMES = {
@@ -23,14 +23,7 @@ export const BIOMES = {
 const SKY = { day: { sun: 1.6, hemi: 0.9, tint: 1 }, dusk: { sun: 1.25, hemi: 0.75, tint: 0.85, warm: 0xffa36a }, night: { sun: 0.6, hemi: 0.55, tint: 0.45, warm: 0x9fb4ff } };
 const ITEMS = { ember: 0xff7a2a, crystal: 0x6ad8ff, coin: 0xffd34a };
 
-// ---- models: loaded once per URL, normalised to a height, cloned per use ----
-function modelCache(onFail) {
-  const loader = new GLTFLoader(), cache = new Map();
-  return (path) => {
-    if (!cache.has(path)) cache.set(path, new Promise((ok) => loader.load(CDN + path, (g) => ok(g.scene), undefined, (e) => { onFail(path, e); ok(null); })));
-    return cache.get(path);
-  };
-}
+// ---- models: normalised to a height, cloned per use ----
 function fitHeight(obj, h) {
   obj.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3());
@@ -55,7 +48,7 @@ function paintUntextured(obj, pal, h) {
   obj.traverse((m) => {
     if (!m.isMesh || m.material?.map) return;
     const g = m.geometry = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
-    g.computeVertexNormals();
+    g.userData.shared = false; g.computeVertexNormals(); // this world's own copy
     const P = g.attributes.position, N = g.attributes.normal, col = new Float32Array(P.count * 3), nm = new THREE.Matrix3().getNormalMatrix(m.matrixWorld);
     for (let i = 0; i < P.count; i++) {
       v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld); n.fromBufferAttribute(N, i).applyMatrix3(nm).normalize();
@@ -104,6 +97,10 @@ function swing(rig, phase, amt) {
 }
 
 
+// Real animation: baked, rotation-only clips on the CDN, made for this Bip001 rig (anims/baked/…). Locomotion is one
+// damped gait value that cross-blends idle, walk and run by speed, so starts and stops ramp instead of snapping;
+// the jump clip takes over while airborne. If the clips can't load, the limbs are swung by hand as before.
+export const CLIPS = { idle: "locomotion/idle", walk: "uploads/locomotion/walking", run: "uploads/combat/rifle_run", jump: "locomotion/jump" };
 // Rapier is 4 MB with its WebAssembly inlined, so it loads only when a 3D world opens, once per page.
 let physics = null;
 const loadPhysics = () => (physics ||= import("../vendor/rapier/rapier.mjs").then(async (m) => { await m.default.init({}); return m.default; })
@@ -112,8 +109,7 @@ const loadPhysics = () => (physics ||= import("../vendor/rapier/rapier.mjs").the
 // ---- the world ----
 export async function createWorld(container, spec, hooks = {}) {
   const S = spec, B = BIOMES[S.biome] || BIOMES.forest, T = SKY[S.sky] || SKY.day;
-  const report = { models: 0, failed: [], frames: 0, moved: 0, started: false, error: null, physics: "rapier", steps: 0 };
-  const get = modelCache((path) => report.failed.push(path));
+  const report = { models: 0, failed: [], frames: 0, moved: 0, started: false, error: null, physics: "rapier", steps: 0, clips: 0, loading: null };
 
   // renderer, scene, light
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -122,6 +118,16 @@ export async function createWorld(container, spec, hooks = {}) {
   renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const wrap = document.createElement("div"); wrap.className = "world"; wrap.tabIndex = 0;
   wrap.appendChild(renderer.domElement); container.appendChild(wrap);
+  // the loading bar: every model and clip this world needs, by bytes as they arrive
+  const veil = document.createElement("div"); veil.className = "world-load"; veil.setAttribute("role", "progressbar"); veil.setAttribute("aria-label", "Loading the world");
+  const vText = document.createElement("p"), vBar = document.createElement("div"), vFill = document.createElement("i");
+  vText.textContent = "Starting the physics…"; vBar.appendChild(vFill); veil.append(vText, vBar); wrap.appendChild(veil);
+  const tracker = loadTracker((st) => {
+    report.loading = st; const pct = Math.round(st.fraction * 100);
+    vFill.style.width = pct + "%"; veil.setAttribute("aria-valuenow", String(pct));
+    vText.textContent = `Loading Grudge models · ${st.done} of ${st.total}`;
+  });
+  const get = (path) => loadModel(path, tracker).then((v) => { if (!v) report.failed.push(path); return v; });
   const ro = new ResizeObserver(() => fit());
   const quit = () => { ro.disconnect(); renderer.dispose(); wrap.remove(); };
 
@@ -163,6 +169,7 @@ export async function createWorld(container, spec, hooks = {}) {
     water.rotation.x = -Math.PI / 2; water.position.y = waterY; scene.add(water);
   }
 
+  const loads = [];
   // trees and rocks, instanced, where the layout put them
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), kind = TREE_OF[S.biome] || B.tree;
   const trunkGeo = new THREE.CylinderGeometry(0.18, 0.3, 2.2, 6); trunkGeo.translate(0, 1.1, 0);
@@ -174,6 +181,25 @@ export async function createWorld(container, spec, hooks = {}) {
   const crownI = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ color: B.leaf, flatShading: true }), nT);
   L.trees.forEach((t, i) => { q.setFromAxisAngle(up, t.a); sc.setScalar(t.k); m4.compose(new THREE.Vector3(t.x, t.y, t.z), q, sc); trunkI.setMatrixAt(i, m4); crownI.setMatrixAt(i, m4); });
   trunkI.count = crownI.count = L.trees.length; [trunkI, crownI].forEach((m) => { m.castShadow = m.receiveShadow = true; scene.add(m); });
+  // pine and broadleaf biomes get Grudge's own tree models (compressed copies in assets/nature/); palms and dead
+  // trees stay generated. The generated ones show until the models arrive, and stay if they don't.
+  const TREE_MODELS = { pine: ["Pine_1", "Pine_2"], oak: ["CommonTree_1", "CommonTree_2"] }[kind];
+  if (TREE_MODELS && L.trees.length) loads.push(Promise.all(TREE_MODELS.map((n) => get(new URL(`../assets/nature/${n}.glb`, import.meta.url).href))).then((srcs) => {
+    if (srcs.some((x) => !x)) return;
+    // each tree is a few thousand triangles, so they go in a 4 x 4 grid of instanced meshes: the camera and the sun's
+    // shadow only draw the cells they can see
+    const tall = kind === "pine" ? 6.6 : 6.2, cell = S.size / 4, groups = new Map();
+    L.trees.forEach((t, i) => { const key = `${i % srcs.length}:${Math.floor((t.x + R) / cell)}:${Math.floor((t.z + R) / cell)}`; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(t); });
+    const parts = srcs.map((src) => { const o = fitHeight(src.clone(true), tall), out = []; o.updateMatrixWorld(true); o.traverse((m) => { if (m.isMesh) out.push(m); }); return out; });
+    for (const [key, list] of groups) {
+      for (const m of parts[Number(key.split(":")[0])]) {
+        const inst = new THREE.InstancedMesh(m.geometry, m.material, list.length), local = m.matrixWorld;
+        list.forEach((t, i) => { q.setFromAxisAngle(up, t.a); sc.setScalar(t.k); m4.compose(new THREE.Vector3(t.x, t.y, t.z), q, sc).multiply(local); inst.setMatrixAt(i, m4); });
+        inst.computeBoundingSphere(); inst.castShadow = inst.receiveShadow = true; scene.add(inst);
+      }
+    }
+    scene.remove(trunkI, crownI); report.models += srcs.length;
+  }));
   const rockI = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: new THREE.Color(B.high).offsetHSL(0, -0.1, -0.05), flatShading: true }), Math.max(1, L.rocks.length));
   L.rocks.forEach((r, i) => { q.setFromEuler(new THREE.Euler(r.ex, r.a, r.ez)); sc.set(r.k, r.sy, r.k); m4.compose(new THREE.Vector3(r.x, r.y, r.z), q, sc); rockI.setMatrixAt(i, m4); });
   rockI.count = L.rocks.length; rockI.castShadow = rockI.receiveShadow = true; scene.add(rockI);
@@ -183,7 +209,6 @@ export async function createWorld(container, spec, hooks = {}) {
   const crateMs = L.crates.map((cr) => { const m = new THREE.Mesh(crateGeo, crateMat); m.scale.setScalar(cr.k); m.castShadow = m.receiveShadow = true; scene.add(m); return m; });
 
   // places, bushes, folk and the hero: Grudge models from the CDN, in parallel
-  const loads = [];
   L.places.forEach((p, i) => {
     const def = PLACES[p.kind];
     loads.push(get(def.url).then((src) => {
@@ -204,11 +229,14 @@ export async function createWorld(container, spec, hooks = {}) {
       }
     }
   }));
+  const clipsP = Promise.all(Object.entries(CLIPS).map(([k, rel]) => loadClip(rel, tracker).then((c) => [k, c])))
+    .then((list) => { const o = Object.fromEntries(list); report.clips = list.filter(([, c]) => c).length; return list.every(([, c]) => c) ? o : null; });
   const makeActor = async (race, armed, pick) => {
     const src = await get(raceUrl(race)); if (!src) return null; report.models++;
     const m = dress(cloneSkinned(src), pick, armed); m.rotation.y = Math.PI; // the kit faces +Z; the world's forward is -Z
     const o = fitHeight(m, 1.8); shadows(o); scene.add(o);
-    return { o, rig: rigOf(m), phase: 0 };
+    const clips = await clipsP;
+    return { o, rig: rigOf(m), phase: 0, gait: clips ? new Gait(m, clips) : null };
   };
   const heroP = makeActor(S.hero, true, rng(S.seed + 7));
   const looks = new Array(sim.folk.length).fill(null);
@@ -267,7 +295,7 @@ export async function createWorld(container, spec, hooks = {}) {
     if (hooks.signal?.aborted) return null;
     throw new Error("The hero couldn't load from the Grudge asset server. Try again in a moment.");
   }
-  report.started = true;
+  report.started = true; veil.remove();
 
   let over = null, last = performance.now(), alive = true;
   const end = (won) => {
@@ -281,6 +309,10 @@ export async function createWorld(container, spec, hooks = {}) {
   const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
   const place = (look, a, alpha) => { const p = a.prev, n = a.now; look.o.position.set(p.x + (n.x - p.x) * alpha, p.y + (n.y - p.y) * alpha, p.z + (n.z - p.z) * alpha); look.o.rotation.y = lerpAngle(p.yaw, n.yaw, alpha); };
   const camPos = new THREE.Vector3(), look = new THREE.Vector3();
+  const animate = (lk, a, dt) => {
+    if (lk.gait) return lk.gait.update(dt, a.speed, a.grounded);
+    if (a.speed > 0.5 && a.grounded) { lk.phase += dt * a.speed * 1.6; swing(lk.rig, lk.phase, a.speed > 7 ? 0.75 : 0.5); } else { lk.phase *= 0.9; swing(lk.rig, lk.phase, 0); }
+  };
 
   function input() {
     const sx = stick && Math.hypot(stick.dx, stick.dy) > 0.2 ? stick : null;
@@ -299,9 +331,8 @@ export async function createWorld(container, spec, hooks = {}) {
     for (const e of sim.events()) { if (e.type === "won" || e.type === "lost") end(e.type === "won"); else hooks.onEvent?.(e); }
     // characters follow their bodies, a fraction of a step behind so motion is smooth at any frame rate
     place(hero, sim.hero, alpha);
-    const hs = sim.hero.speed;
-    if (hs > 0.5 && sim.hero.grounded) { hero.phase += dt * (hs > 7 ? 13 : 9); swing(hero.rig, hero.phase, hs > 7 ? 0.75 : 0.5); } else { hero.phase *= 0.9; swing(hero.rig, hero.phase, 0); }
-    sim.folk.forEach((a, i) => { const lk = looks[i]; if (!lk) return; place(lk, a, alpha); if (a.speed > 0.3) { lk.phase += dt * a.speed * 2.2; swing(lk.rig, lk.phase, 0.45); } });
+    animate(hero, sim.hero, dt);
+    sim.folk.forEach((a, i) => { const lk = looks[i]; if (!lk) return; place(lk, a, alpha); animate(lk, a, dt); });
     sim.crates().forEach((cr, i) => { crateMs[i].position.set(cr.p.x, cr.p.y, cr.p.z); crateMs[i].quaternion.set(cr.q.x, cr.q.y, cr.q.z, cr.q.w); });
     sim.items.forEach((it, i) => { const m = itemMs[i]; m.visible = !it.taken; if (m.visible) { m.rotation.y += dt * 2; m.position.y = it.y + Math.sin(t * 2 + it.x) * 0.25; } });
     if (beacon) beacon.material.opacity = 0.25 + Math.sin(t * 3) * 0.1;
@@ -325,12 +356,20 @@ export async function createWorld(container, spec, hooks = {}) {
   wrap.focus();
 
   return {
-    report: () => { const st = sim.state(); return { ...report, hp: st.hp, got: st.got, over, actors: looks.filter(Boolean).length, hero: !!hero, crates: crateMs.length, steps: Math.round(st.t * 60), heroAt: { ...sim.hero.now }, grounded: sim.hero.grounded }; },
+    report: () => { const st = sim.state(); return { ...report, triangles: renderer.info.render.triangles, calls: renderer.info.render.calls, hp: st.hp, got: st.got, over, actors: looks.filter(Boolean).length, hero: !!hero, crates: crateMs.length, steps: Math.round(st.t * 60), heroAt: { ...sim.hero.now }, grounded: sim.hero.grounded }; },
     press: (code, ms = 400) => { keys.add(code); setTimeout(() => keys.delete(code), ms); },
     destroy() {
       alive = false; sim.destroy(); ro.disconnect();
-      scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); const m = o.material; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => x.dispose()); });
-      renderer.dispose(); wrap.remove();
+      // free this world's GPU copies; models and clips stay parsed for the next world
+      // dispose() in Three.js frees what the GPU holds for this renderer and leaves the data, so a model shared with
+      // the next world is uploaded again there; skipping shared ones would keep this renderer (and its WebGL context)
+      // alive through their dispose listeners
+      const done = new Set(), free = (x) => { if (x && !done.has(x)) { done.add(x); x.dispose(); } };
+      scene.traverse((o) => {
+        free(o.geometry);
+        for (const m of [o.material].flat()) { if (!m) continue; for (const v of Object.values(m)) if (v?.isTexture) free(v); free(m); }
+      });
+      renderer.dispose(); renderer.forceContextLoss(); wrap.remove();
     },
   };
 }
