@@ -190,3 +190,10 @@ test("rules and quests are data: anything else is dropped", () => {
   assert.deepEqual(s.folk[0].rules, [{ when: "start", do: "say", text: "x".repeat(80) }]);
   assert.deepEqual(s.quest.map((q) => q.do), ["visit", "collect"]);
 });
+
+test("a reply in a writer's own shape still lends its name and description", async () => {
+  const { salvageSpec } = await import("../js/worldspec.js");
+  const v = salvageSpec('```json\n{"seed": 3, "world": {"name": "Dwarven Haven", "description": "A fortified town of dwarves", "biome": "tundra"}}\n```');
+  assert.deepEqual(v, { title: "Dwarven Haven", promise: "A fortified town of dwarves" });
+  assert.equal(salvageSpec("Here is a plan: build it with Vite."), null);
+});

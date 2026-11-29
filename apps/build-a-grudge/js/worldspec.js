@@ -102,23 +102,44 @@ export function fromIdea(idea, seed) {
   });
 }
 
-// What ALE is told: the exact names it may use, and the shape of its reply.
-export const WORLD_PROMPT = `You are ALE, the world maker of Build a Grudge (Grudge Studio). You design ONE new, original 3D world that is built from Grudge Studio's own models.
-Reply with only one JSON object in a \`\`\`json block, no prose before or after. Keep it short. Fields:
-{"title": 2-4 words, original,
- "promise": one sentence: what you do, the goal, how you win or lose,
- "say": one short sentence to the player,
- "biome": one of ${BIOME.join(", ")},
- "sky": "day" | "dusk" | "night", "seed": any whole number, "size": 100-200 (metres across),
- "hills": 0-1, "water": 0-1, "fog": 0-1,
- "hero": one of ${RACE.join(", ")},
- "places": up to 10 of {"kind": one of ${KINDS.join(", ")}, "x": -60..60, "z": -60..60, "turn": degrees} (not within 10 of 0,0: that's the spawn),
- "folk": up to 3 of {"race": one of ${RACE.join(", ")}, "count": 1-6, "mood": "wander" | "guard" | "hostile",
-   "rules": optional, up to 4 of {"when": "start" | "near" | "hit" | "hurt", "do": "say" | "chase" | "flee" | "guard" | "wander" | "give", "text": a short line, "gold": 1-50 (for give)}},
- "scatter": {"trees": 0-300, "rocks": 0-120, "bushes": 0-50, "crates": 0-30 (wooden crates anyone can push)},
- "goal": {"type": "collect" | "reach" | "survive" | "defeat", "count": 3-15, "item": "ember" | "crystal" | "coin", "time": 45-180},
- "quest": optional, 2-5 steps done in order, each one of {"do": "visit", "place": a kind you placed} | {"do": "talk", "race": a race of non-hostile folk, "reply": what they say} | {"do": "collect", "count", "item"} | {"do": "defeat", "count"} | {"do": "reach"} | {"do": "survive", "time"}, each with "say": the instruction shown to the player}
-Group buildings into a believable settlement. Hostile folk make it dangerous; survive and defeat need hostile folk. The hero fights (F or click), and defeated raiders drop gold.`;
+// What ALE is told: the exact names it may use, and one finished example. The writers behind ALE are a mix of
+// models, and the smaller ones drift into plans, code or a schema of their own; a worked example keeps them on
+// this one (measured: 1 in 6 replies was a spec without it, most are with it).
+export const WORLD_PROMPT = `You are ALE, the world maker of Build a Grudge (Grudge Studio). You turn one sentence into ONE new, original 3D world built from Grudge Studio's own models, written as a JSON object. Not code, not a plan, not prose: only the JSON object, starting with { and ending with }.
+Allowed values:
+biome: ${BIOME.join(" ")}. sky: day dusk night. size: 100-200. hills, water, fog: 0-1. hero and folk race: ${RACE.join(" ")}.
+places (up to 10): kind ${KINDS.join(" ")}; x and z -60..60, at least 10 from 0,0 (the spawn); turn in degrees. Group them into a believable settlement.
+folk (up to 3 groups): race, count 1-6, mood wander|guard|hostile, and optional rules (up to 4): when start|near|hit|hurt, do say|chase|flee|guard|wander|give, text, gold 1-50.
+scatter: trees 0-300, rocks 0-120, bushes 0-50, crates 0-30 (wooden crates anyone can push).
+goal: type collect (count 3-15, item ember|crystal|coin) | reach | survive (time 45-180) | defeat (count).
+quest (optional, 2-5 steps in order): do visit (place: a kind you placed) | talk (race of non-hostile folk, reply: what they say) | collect | defeat | reach | survive, each with say: the instruction shown.
+Survive and defeat need hostile folk. The hero fights (F or click), and defeated raiders drop gold.
+Example, for "a quiet elf grove where lost crystals hide":
+{"title":"Grove of Echoes","promise":"Ask the elves, then find the lost crystals before the dead wake.","say":"The grove remembers you.","biome":"forest","sky":"dusk","seed":77,"size":140,"hills":0.5,"water":0.3,"fog":0.4,"hero":"elf",
+"places":[{"kind":"hut","x":18,"z":-12,"turn":40},{"kind":"fountain","x":-14,"z":-16,"turn":0},{"kind":"alchemist","x":24,"z":10,"turn":-30}],
+"folk":[{"race":"elf","count":3,"mood":"wander","rules":[{"when":"near","do":"say","text":"Mind the old stones."}]},{"race":"undead","count":3,"mood":"hostile","rules":[{"when":"hurt","do":"flee"}]}],
+"scatter":{"trees":160,"rocks":40,"bushes":30,"crates":6},"goal":{"type":"collect","count":6,"item":"crystal"},
+"quest":[{"do":"talk","race":"elf","reply":"The crystals fell beyond the stones.","say":"Speak to an elf"},{"do":"collect","count":6,"item":"crystal","say":"Gather the crystals"}]}`;
+
+// When a writer answers with a world in its own shape ({"world": {"name": …, "description": …}} and the like),
+// the parts that mean something here are kept and laid over the sentence's own world. Returns null when nothing
+// in the reply is usable.
+export function salvageSpec(reply) {
+  const t = String(reply || ""), m = /```(?:json)?\s*(\{[\s\S]*\})\s*```/i.exec(t) || /(\{[\s\S]*\})/.exec(t);
+  if (!m) return null;
+  let o; try { o = JSON.parse(m[1]); } catch { return null; }
+  if (!o || typeof o !== "object") return null;
+  if (o.world && typeof o.world === "object") o = { ...o, ...o.world };
+  const str = (...v) => v.find((x) => typeof x === "string" && x.trim());
+  const out = {};
+  const title = str(o.title, o.name), promise = str(o.promise, o.description, o.goal, o.objective), say = str(o.say, o.intro, o.tagline);
+  if (title) out.title = title; if (promise) out.promise = promise; if (say) out.say = say;
+  if (BIOME.includes(o.biome)) out.biome = o.biome;
+  if (RACE.includes(o.hero)) out.hero = o.hero;
+  if (["day", "dusk", "night"].includes(o.sky)) out.sky = o.sky;
+  for (const k of ["places", "folk", "quest"]) if (Array.isArray(o[k]) && o[k].length) out[k] = o[k];
+  return Object.keys(out).length ? out : null;
+}
 
 // Only a reply that is really a world counts: a JSON object naming a biome and a hero or places. Prose with stray
 // braces (a small fallback model rambling) returns null, so the maker tries the next writer or the sentence itself.
