@@ -10,6 +10,8 @@ const view = document.querySelector("main");
 const nav = document.querySelector("nav");
 let player = null;
 let making = false;
+let showing = 0; // which play() is current: a world that finishes loading after you left is torn down, not shown
+const unsaved = new Map(); // games that couldn't be stored (browser storage full) still open this visit
 
 ingest();
 
@@ -31,10 +33,16 @@ function h(tag, props, ...kids) {
 const show = (...els) => view.replaceChildren(...els);
 
 function gameById(id) {
-  return STARTERS.find((g) => g.id === id) || madeGames().find((g) => g.id === id) || null;
+  return STARTERS.find((g) => g.id === id) || madeGames().find((g) => g.id === id) || unsaved.get(id) || null;
+}
+// keep a made game; if storage refuses it, it still plays this visit
+function keep(made) {
+  try { return keepGame(made); }
+  catch { const row = { ...made, id: "made-" + Date.now().toString(36), description: made.promise || "", kind: made.spec ? "world" : "game", made: true }; unsaved.set(row.id, row); return row; }
 }
 
 function destroyPlayer() {
+  showing++;
   if (player) {
     player.destroy();
     player = null;
@@ -99,7 +107,7 @@ async function make(text, mode = sessionStorage.getItem("bag.mode") || "world") 
   if (mode === "world") {
     // a 3D world: ALE lays it out as a spec, world.js builds it from Grudge models
     const made = await makeWorld(text, { onStep: step });
-    const row = keepGame(made);
+    const row = keep(made);
     sessionStorage.setItem("bag.speech", made.say || made.promise || "Here's your world. Tell me what to change.");
     making = false;
     location.hash = "#/play/" + row.id;
@@ -107,7 +115,7 @@ async function make(text, mode = sessionStorage.getItem("bag.mode") || "world") 
   }
   try {
     const game = await makeGame(text, { onStep: step, playtest: (code) => playtest(stage, code) });
-    const row = keepGame(game);
+    const row = keep(game);
     sessionStorage.setItem("bag.speech", game.passed
       ? (game.say || game.promise || "Here it is. Tell me what to change.")
       : `It runs, but one check still fails: ${game.why} Try it, then tell me what to change.`);
@@ -165,10 +173,13 @@ async function play(id) {
     game.made ? h("button", { type: "button", class: "leave", text: "Remove", onclick: () => { forgetGame(game.id); location.hash = "#/"; } }) : null,
     game.kind === "world" ? null : h("a", { class: "walk", href: "https://builder.grudge-studio.com/", text: "Walk this in 3D" })));
   if (game.kind === "world" && game.spec) {
+    const mine = showing, abort = new AbortController();
     try {
-      player = await createWorld(stage, game.spec, { onRestart: () => play(id) });
+      const w = await createWorld(stage, game.spec, { onRestart: () => play(id), signal: abort.signal });
+      if (mine !== showing) { w?.destroy(); return; } // you left while it loaded
+      player = w;
     } catch (e) {
-      stage.textContent = "This device couldn't open a 3D world (WebGL is off or unsupported).";
+      if (mine === showing) stage.textContent = /WebGL|context/i.test(String(e?.message)) || !e?.message ? "This device couldn't open a 3D world (WebGL is off or unsupported)." : e.message;
     }
     return;
   }

@@ -18,7 +18,9 @@ export function clean(s) {
   const folk = (Array.isArray(s.folk) ? s.folk : []).slice(0, 5).filter((f) => f && RACE.includes(f.race))
     .map((f) => ({ race: f.race, count: int(f.count, 1, 6, 2), mood: pickOf(["wander", "guard", "hostile"], f.mood, "wander") }));
   const g = s.goal && typeof s.goal === "object" ? s.goal : {};
-  const type = pickOf(["collect", "reach", "survive"], g.type, "collect");
+  const type = pickOf(["collect", "reach", "survive"], g.type, "collect"), hero = pickOf(RACE, s.hero, "human");
+  // a survive goal needs something to survive: bring in raiders if the spec forgot them
+  if (type === "survive" && !folk.some((f) => f.mood === "hostile")) folk.splice(4, 1, { race: hero === "orc" ? "human" : "orc", count: 4, mood: "hostile" });
   const sc = s.scatter && typeof s.scatter === "object" ? s.scatter : {};
   return {
     v: 1,
@@ -29,7 +31,7 @@ export function clean(s) {
     sky: pickOf(["day", "dusk", "night"], s.sky, "day"),
     seed: int(s.seed, 1, 2 ** 31 - 2, 1 + Math.floor(Math.random() * 1e9)),
     size, hills: num(s.hills, 0, 1, 0.45), water: num(s.water, 0, 1, 0.2), fog: num(s.fog, 0, 1, 0.3),
-    hero: pickOf(RACE, s.hero, "human"),
+    hero,
     places, folk,
     scatter: { trees: int(sc.trees, 0, 400, 120), rocks: int(sc.rocks, 0, 160, 40), bushes: int(sc.bushes, 0, 60, 20) },
     goal: { type, count: int(g.count, 3, 20, 8), item: pickOf(["ember", "crystal", "coin"], g.item, "ember"), time: int(g.time, 30, 300, 90) },
@@ -38,7 +40,8 @@ export function clean(s) {
 
 // The sentence alone, when no writer answers: keywords pick the biome, people, buildings and goal.
 export function fromIdea(idea, seed) {
-  const t = String(idea || "").toLowerCase(), has = (...w) => w.some((x) => t.includes(x));
+  // words match from their start ("volcan" finds volcano), never from inside another word ("war" isn't "dwarf")
+  const t = String(idea || "").toLowerCase(), has = (...w) => w.some((x) => new RegExp(`\\b${x}`).test(t));
   const biome = has("desert", "sand", "dune") ? "desert" : has("snow", "ice", "frost", "winter") ? "snow" : has("lava", "volcan", "fire", "hell") ? "volcanic"
     : has("swamp", "bog", "marsh") ? "swamp" : has("island", "pirate", "sea", "beach", "ocean") ? "island" : has("meadow", "farm", "field") ? "meadow" : "forest";
   const hero = has("orc") ? "orc" : has("elf", "elven") ? "elf" : has("dwarf") ? "dwarf" : has("undead", "skeleton", "zombie") ? "undead" : has("barbarian", "viking") ? "barbarian" : "human";

@@ -119,7 +119,7 @@ function dress(model, pick, armed = true) {
 }
 // The kit ships without animations. Its rig is a 3ds Max biped (Bip001 …), so limbs are swung by hand.
 function rigOf(model) {
-  const b = {}; model.traverse((o) => { if (o.isBone || /^Bip001/.test(o.name)) b[o.name] = o; });
+  const b = {}; model.traverse((o) => { if (o.isBone || /^Bip001/.test(o.name)) b[o.name.replace(/[\s_]+/g, " ")] = o; }); // GLTFLoader writes "Bip001_L_Thigh"
   const pick = (n) => b[`Bip001 ${n}`] || null, out = {};
   for (const k of ["L Thigh", "R Thigh", "L Calf", "R Calf", "L UpperArm", "R UpperArm", "Spine"]) { const o = pick(k); if (o) out[k] = { o, q: o.quaternion.clone() }; }
   return out;
@@ -194,7 +194,9 @@ export async function createWorld(container, spec, hooks = {}) {
   const solids = []; // { x, z, r }
 
   // trees and rocks: instanced, generated from the seed
-  const spot = (r, tries = 30) => { for (let i = 0; i < tries; i++) { const x = (rand() * 2 - 1) * R * 0.9, z = (rand() * 2 - 1) * R * 0.9; if (free(x, z, r)) return { x, z }; } return null; };
+  const clearOf = (x, z, r) => solids.every((s) => Math.hypot(x - s.x, z - s.z) > s.r + r + 0.6);
+  // every caller passes its own seeded generator, so async model loads can't reorder the world
+  const spot = (r, tries = 30, g = rand) => { for (let i = 0; i < tries; i++) { const x = (g() * 2 - 1) * R * 0.9, z = (g() * 2 - 1) * R * 0.9; if (free(x, z, r) && clearOf(x, z, r)) return { x, z }; } return null; };
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   const trees = [];
   for (let i = 0; i < S.scatter.trees; i++) { const s = spot(1.5); if (s) trees.push({ ...s, k: 0.8 + rand() * 0.9, a: rand() * 6.28 }); }
@@ -224,8 +226,8 @@ export async function createWorld(container, spec, hooks = {}) {
   }
   if (S.scatter.bushes) loads.push(get(BUSH).then((src) => {
     if (!src) return; report.models++;
-    const base = fitHeight(src.clone(true), 1.1);
-    for (let i = 0; i < S.scatter.bushes; i++) { const s = spot(0.8); if (!s) continue; const b = base.clone(true); b.position.set(s.x, heightAt(s.x, s.z), s.z); b.rotation.y = rand() * 6.28; b.scale.setScalar(0.7 + rand() * 0.8); shadows(b); scene.add(b); }
+    const base = fitHeight(src.clone(true), 1.1), br = rng(S.seed + 3);
+    for (let i = 0; i < S.scatter.bushes; i++) { const s = spot(0.8, 30, br); if (!s) continue; const b = base.clone(true); b.position.set(s.x, heightAt(s.x, s.z), s.z); b.rotation.y = br() * 6.28; b.scale.setScalar(0.7 + br() * 0.8); shadows(b); scene.add(b); }
   }));
   const actors = [];
   const makeActor = async (race, armed, pick) => {
@@ -241,7 +243,7 @@ export async function createWorld(container, spec, hooks = {}) {
       loads.push(makeActor(f.race, f.mood !== "wander", pickR).then((a) => {
         if (!a) return;
         const home = S.places.length && f.mood !== "hostile" ? S.places[Math.floor(pickR() * S.places.length)] : null;
-        const s = home ? { x: home.x + (pickR() - 0.5) * 16, z: home.z + (pickR() - 0.5) * 16 } : spot(1) || { x: 20, z: 20 };
+        const s = home ? { x: home.x + (pickR() - 0.5) * 16, z: home.z + (pickR() - 0.5) * 16 } : spot(1, 30, pickR) || { x: 20, z: 20 };
         a.o.position.set(s.x, heightAt(s.x, s.z), s.z); a.home = { x: s.x, z: s.z }; a.mood = f.mood; a.race = f.race; a.wander = { x: s.x, z: s.z, t: 0 }; a.hitAt = 0;
         scene.add(a.o); actors.push(a);
       }));
@@ -249,7 +251,7 @@ export async function createWorld(container, spec, hooks = {}) {
   }
 
   // goal: things to collect, a beacon to reach, or a time to survive
-  const G = S.goal, items = [];
+  const G = { ...S.goal }, items = [];
   if (G.type === "collect") {
     const col = ITEMS[G.item] || ITEMS.ember, geoI = G.item === "coin" ? new THREE.CylinderGeometry(0.45, 0.45, 0.1, 16).rotateX(Math.PI / 2) : G.item === "crystal" ? new THREE.OctahedronGeometry(0.5, 0) : new THREE.IcosahedronGeometry(0.42, 0);
     for (let i = 0; i < G.count; i++) {
@@ -259,6 +261,7 @@ export async function createWorld(container, spec, hooks = {}) {
       m.position.set(s.x, heightAt(s.x, s.z) + 1.2, s.z); m.userData.y = m.position.y; scene.add(m); items.push(m);
     }
   }
+  if (G.type === "collect" && !items.length) G.type = "reach"; // nowhere to put them: walk to the beacon instead
   let beacon = null;
   if (G.type === "reach") {
     let best = null; for (let i = 0; i < 40; i++) { const s = spot(2); if (s && (!best || Math.hypot(s.x, s.z) > Math.hypot(best.x, best.z))) best = s; }
@@ -281,6 +284,7 @@ export async function createWorld(container, spec, hooks = {}) {
   // mouse: drag to look. Touch: the left half is a thumbstick (drag from where you touch), the right half looks.
   let yaw = 0, pitch = 0.32, drag = null, stick = null;
   wrap.addEventListener("pointerdown", (e) => {
+    if (e.target.closest?.(".world-end")) return; // let "Play again" get its own click
     wrap.focus(); try { wrap.setPointerCapture(e.pointerId); } catch { /* synthetic or already released */ }
     const r = wrap.getBoundingClientRect();
     if (e.pointerType === "touch" && e.clientX - r.left < r.width / 2 && !stick) stick = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
@@ -299,6 +303,11 @@ export async function createWorld(container, spec, hooks = {}) {
 
   const hero = await heroP;
   await Promise.all(loads);
+  if (!hero || hooks.signal?.aborted) {
+    ro.disconnect(); renderer.dispose(); wrap.remove();
+    if (hooks.signal?.aborted) return null;
+    throw new Error("The hero couldn't load from the Grudge asset server. Try again in a moment.");
+  }
   report.started = true;
 
   let hp = 100, got = 0, left = G.type === "survive" ? G.time : 0, over = null, last = performance.now(), alive = true, prevHero = null;
