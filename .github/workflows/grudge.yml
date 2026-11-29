@@ -1,0 +1,64 @@
+name: Grudge apps
+
+# The review gate for Grudge Studio's apps: unit tests for the game builder, the Grudge Hub and the room server,
+# and a headless playtest of worlds made from one sentence each, with screenshots for reviewers.
+on:
+  pull_request:
+    paths:
+      - "apps/build-a-grudge/**"
+      - "apps/grudge-hub/**"
+      - "apps/grudge-rooms/**"
+      - ".github/workflows/grudge.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/build-a-grudge/**"
+      - "apps/grudge-hub/**"
+      - "apps/grudge-rooms/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: grudge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.19.0
+      - name: Game builder (simulation, assets)
+        run: node --test apps/build-a-grudge/test/*.test.mjs
+      - name: Grudge Hub
+        run: node --test apps/grudge-hub/test/*.test.js
+      - name: Room server
+        if: hashFiles('apps/grudge-rooms/package.json') != ''
+        working-directory: apps/grudge-rooms
+        run: npm ci --no-audit --no-fund && npm test
+
+  playtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.19.0
+      - name: Install Playwright's Chromium
+        working-directory: apps/build-a-grudge/test/playtest
+        run: npm install --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: Play generated worlds
+        working-directory: apps/build-a-grudge/test/playtest
+        env:
+          OUT: ${{ runner.temp }}/playtest
+        run: node playtest.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: playtest-screenshots
+          path: ${{ runner.temp }}/playtest
+          if-no-files-found: ignore
