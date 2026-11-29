@@ -1,0 +1,155 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { createHub } from "../server/app.js";
+import { MemoryStore } from "../server/store.js";
+
+const ADMIN = "admin-key-that-is-long-enough-123";
+const env = { HUB_DEV_AUTH: "1", ADMIN_KEY: ADMIN, GAME_KEYS: JSON.stringify({ "spawn-poker": "poker-secret", "nexus-nemesis": "nn-secret" }), GRUDGE_ID_JWT_SECRET: "jwt-secret" };
+
+async function boot(extra = {}) {
+  let clock = 1_000_000;
+  const store = new MemoryStore();
+  const app = createHub({ store, env: { ...env, ...extra }, now: () => clock });
+  const srv = app.server().listen(0);
+  await new Promise((r) => srv.once("listening", r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const call = async (method, path, auth, body) => {
+    const r = await fetch(base + path, { method, headers: { ...(auth && { Authorization: auth }), "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+    return { status: r.status, ...(await r.json()) };
+  };
+  return { call, base, store, app, tick: (ms) => (clock += ms), close: () => new Promise((r) => srv.close(r)) };
+}
+const P = (u) => `Bearer dev:${u}:${u}`;
+const G = (g, k) => `Game ${g}:${k}`;
+const A = `Admin ${ADMIN}`;
+
+test("a new player starts on the shared numbers and needs no game to exist", async () => {
+  const h = await boot();
+  const me = await h.call("GET", "/v1/me", P("ann"));
+  assert.equal(me.account.uid, "dev-ann");
+  assert.equal(me.account.gold, 0);
+  assert.equal(me.account.level, 1);
+  assert.equal(me.account.attrs.STR, 10);
+  assert.equal((await h.call("GET", "/v1/me")).status, 401);
+  await h.close();
+});
+
+test("a game pays only from a treasury the admin filled, only with its own key, and an idem key pays once", async () => {
+  const h = await boot();
+  await h.call("POST", "/v1/me/visit", P("ann"), { game: "spawn-poker" });
+  const earn = { uid: "dev-ann", n: 50, why: "won a hand", idem: "hand-1" };
+  assert.equal((await h.call("POST", "/v1/games/spawn-poker/earn", P("ann"), earn)).status, 403, "a player can't pay themselves");
+  assert.equal((await h.call("POST", "/v1/games/spawn-poker/earn", G("nexus-nemesis", "nn-secret"), earn)).status, 403, "another game's key can't pay here");
+  assert.equal((await h.call("POST", "/v1/games/spawn-poker/earn", G("spawn-poker", "poker-secret"), earn)).error, "treasury_empty");
+  assert.equal((await h.call("POST", "/v1/admin/games/spawn-poker/fund", G("spawn-poker", "poker-secret"), { n: 70 })).status, 403);
+  await h.call("POST", "/v1/admin/games/spawn-poker/fund", A, { n: 70 });
+  const a = await h.call("POST", "/v1/games/spawn-poker/earn", G("spawn-poker", "poker-secret"), earn);
+  const b = await h.call("POST", "/v1/games/spawn-poker/earn", G("spawn-poker", "poker-secret"), earn);
+  assert.equal(a.gold, 50); assert.equal(b.gold, 50); assert.equal(b.replay, true);
+  assert.equal((await h.call("POST", "/v1/games/spawn-poker/earn", G("spawn-poker", "poker-secret"), { ...earn, idem: "hand-2" })).error, "treasury_empty", "20 left, 50 asked");
+  const me = await h.call("GET", "/v1/me", P("ann"));
+  assert.equal(me.account.gold, 50);
+  const led = await h.call("GET", "/v1/me/ledger", P("ann"));
+  assert.equal(led.ledger.length, 1);
+  await h.close();
+});
+
+test("spending can't go below zero and refills the game's treasury", async () => {
+  const h = await boot();
+  await h.call("POST", "/v1/me/visit", P("bo"), { game: "spawn-poker" });
+  await h.call("POST", "/v1/admin/games/spawn-poker/fund", A, { n: 100 });
+  await h.call("POST", "/v1/games/spawn-poker/earn", G("spawn-poker", "poker-secret"), { uid: "dev-bo", n: 30 });
+  assert.equal((await h.call("POST", "/v1/me/spend", P("bo"), { game: "spawn-poker", n: 31 })).error, "short");
+  const s = await h.call("POST", "/v1/me/spend", P("bo"), { game: "spawn-poker", n: 20, why: "club upgrade" });
+  assert.equal(s.gold, 10);
+  const g = (await h.call("GET", "/v1/games")).games.find((x) => x.id === "spawn-poker");
+  assert.equal(g.treasury, 90);
+  assert.equal((await h.call("POST", "/v1/me/spend", P("bo"), { game: "spawn-poker", n: -5 })).error, "bad_amount");
+  await h.close();
+});
+
+test("a drop pays once, only to a player who had played there before, never past the cap", async () => {
+  const h = await boot();
+  const first = await h.call("POST", "/v1/me/visit", P("cy"), { game: "nexus-nemesis" });
+  assert.deepEqual(first.rewards, [], "new here: nothing");
+  const ann0 = await h.call("POST", "/v1/me/visit", P("dee"), { game: "nexus-nemesis" });
+  assert.equal(ann0.account.drops["s1-nexus-duelists"], 0);
+  const again = await h.call("POST", "/v1/me/visit", P("dee"), { game: "nexus-nemesis" });
+  assert.deepEqual(again.rewards, [], "the drop was already recorded at 0");
+  // a dormant drop turned on later pays a returning player
+  await h.call("POST", "/v1/me/visit", P("eve"), { game: "spawn-poker" });
+  assert.equal((await h.call("POST", "/v1/admin/drops/s1-poker-players", A, { on: true })).status, 200);
+  const r = await h.call("POST", "/v1/me/visit", P("eve"), { game: "spawn-poker" });
+  assert.equal(r.rewards[0].n, 25000);
+  assert.equal(r.account.gold, 25000);
+  assert.equal((await h.call("POST", "/v1/me/visit", P("eve"), { game: "spawn-poker" })).rewards.length, 0);
+  await h.close();
+});
+
+test("a contract takes stakes only from the players and pays out no more than the pot", async () => {
+  const h = await boot();
+  const pk = G("spawn-poker", "poker-secret");
+  await h.call("POST", "/v1/admin/games/spawn-poker/fund", A, { n: 1000 });
+  for (const u of ["fi", "gu"]) { await h.call("POST", "/v1/me/visit", P(u), { game: "spawn-poker" }); await h.call("POST", "/v1/games/spawn-poker/earn", pk, { uid: `dev-${u}`, n: 100 }); }
+  await h.call("POST", "/v1/me/stake", P("fi"), { game: "spawn-poker", contract: "table-7", n: 40 });
+  await h.call("POST", "/v1/me/stake", P("gu"), { game: "spawn-poker", contract: "table-7", n: 40 });
+  assert.equal((await h.call("POST", "/v1/games/spawn-poker/settle", pk, { contract: "table-7", payouts: { "dev-fi": 81 } })).error, "over_pot");
+  assert.equal((await h.call("POST", "/v1/games/spawn-poker/settle", pk, { contract: "table-7", payouts: { "dev-zed": 1 } })).error, "bad_payout");
+  const s = await h.call("POST", "/v1/games/spawn-poker/settle", pk, { contract: "table-7", payouts: { "dev-fi": 80 } });
+  assert.equal(s.contract.state, "settled");
+  assert.equal((await h.call("GET", "/v1/me", P("fi"))).account.gold, 140);
+  assert.equal((await h.call("GET", "/v1/me", P("gu"))).account.gold, 60);
+  assert.equal((await h.call("POST", "/v1/games/spawn-poker/settle", pk, { contract: "table-7", payouts: { "dev-fi": 80 } })).error, "closed", "no double pay");
+  // cancel returns every stake
+  await h.call("POST", "/v1/me/stake", P("gu"), { game: "spawn-poker", contract: "table-8", n: 60 });
+  await h.call("POST", "/v1/games/spawn-poker/cancel", pk, { contract: "table-8" });
+  assert.equal((await h.call("GET", "/v1/me", P("gu"))).account.gold, 60);
+  await h.close();
+});
+
+test("concurrent earns with one idem key pay once", async () => {
+  const h = await boot();
+  const pk = G("spawn-poker", "poker-secret");
+  await h.call("POST", "/v1/me/visit", P("hal"), { game: "spawn-poker" });
+  await h.call("POST", "/v1/admin/games/spawn-poker/fund", A, { n: 1000 });
+  await Promise.all(Array.from({ length: 10 }, () => h.call("POST", "/v1/games/spawn-poker/earn", pk, { uid: "dev-hal", n: 10, idem: "same" })));
+  assert.equal((await h.call("GET", "/v1/me", P("hal"))).account.gold, 10);
+  await h.close();
+});
+
+test("xp levels on the shared curve; packs are one per account and stop at 100", async () => {
+  const h = await boot();
+  const nn = G("nexus-nemesis", "nn-secret");
+  await h.call("POST", "/v1/me/visit", P("ivy"), { game: "nexus-nemesis" });
+  const x = await h.call("POST", "/v1/games/nexus-nemesis/xp", nn, { uid: "dev-ivy", n: 300 });
+  assert.equal(x.account.level, 2); assert.equal(x.account.xp, 41);
+  assert.equal((await h.call("POST", "/v1/games/nexus-nemesis/xp", nn, { uid: "dev-ivy", attr: "DEX", n: 2 })).account.attrs.DEX, 12);
+  const p1 = await h.call("POST", "/v1/games/nexus-nemesis/pack", nn, { uid: "dev-ivy", why: "a duel" });
+  assert.equal(p1.pack.n, 1); assert.equal(p1.left, 99);
+  assert.equal((await h.call("POST", "/v1/games/nexus-nemesis/pack", nn, { uid: "dev-ivy" })).reason, "already_has_one");
+  await h.close();
+});
+
+test("an HS256 Grudge ID token signs a player in; a forged one does not", async () => {
+  const h = await boot({ HUB_DEV_AUTH: "0" });
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const head = enc({ alg: "HS256", typ: "JWT" }), body = enc({ grudgeId: "GRD-1", username: "Racalvin", exp: 9e9 });
+  const sig = (k) => createHmac("sha256", k).update(`${head}.${body}`).digest("base64url");
+  assert.equal((await h.call("GET", "/v1/me", `Bearer ${head}.${body}.${sig("jwt-secret")}`)).account.name, "Racalvin");
+  assert.equal((await h.call("GET", "/v1/me", `Bearer ${head}.${body}.${sig("wrong")}`)).status, 401);
+  assert.equal((await h.call("GET", "/v1/me", P("ann"))).status, 401, "dev tokens off");
+  await h.close();
+});
+
+test("the page and SDK are served, and paths can't climb out of public/", async () => {
+  const h = await boot();
+  const page = await fetch(h.base + "/");
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Grudge Hub/);
+  const sdk = await fetch(h.base + "/sdk/grudge-hub.js");
+  assert.equal(sdk.headers.get("access-control-allow-origin"), "*");
+  assert.equal((await fetch(h.base + "/%2e%2e/server/auth.js")).status, 404);
+  assert.equal((await fetch(h.base + "/..%2fpackage.json")).status, 404);
+  await h.close();
+});
