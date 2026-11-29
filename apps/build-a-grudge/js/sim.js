@@ -363,6 +363,78 @@ export function createSim(RAPIER, S, opts = {}) {
     }
   }
 
+  // ---- a room's client ----
+  // In a room the server decides everything. This copy predicts the player's own hero, so moving answers at once,
+  // and eases everyone and everything else toward the server's latest snapshot. Its own hero is checked against
+  // where the server put it for the same input number, and only the difference is eased away.
+  const me = opts.client ? opts.heroId : null, history = []; // [seq, x, z] for each predicted step
+  let sentSeq = 0;
+  const teleport = (a, x, y, z, yaw = a.yaw) => { a.b.setTranslation({ x, y: y + FEET, z }, true); a.yaw = yaw; a.prev = a.now = { x, y, z, yaw }; a.fix = null; };
+  const ease = (a) => {
+    const g = a.target; if (!g) return;
+    const p = a.now, k = 0.35, x = p.x + (g.x - p.x) * k, y = p.y + (g.y - p.y) * k, z = p.z + (g.z - p.z) * k;
+    a.b.setNextKinematicTranslation({ x, y: y + FEET, z });
+    a.yaw += Math.atan2(Math.sin(g.yaw - a.yaw), Math.cos(g.yaw - a.yaw)) * k; a.speed = g.speed; a.grounded = g.grounded;
+  };
+  function clientStep(input = {}) {
+    t += STEP;
+    const mine = heroes.find((h) => h.id === me);
+    for (const h of heroes) {
+      if (h !== mine) { ease(h); continue; }
+      if (input.seq) sentSeq = input.seq;
+      if (h.down || over) { move(h, 0, 0, false); continue; }
+      if (input.attack && input.attack !== h.lastSwing) { h.lastSwing = input.attack; if (t - h.swingAt >= 0.55) { h.swingAt = t; events.push({ type: "swing", by: me }); } } // the server lands the blow
+      steer(h, input);
+      if (h.fix) { // ease away the gap between prediction and the server, a little each step
+        const fx = h.fix.x * 0.12, fz = h.fix.z * 0.12, n = h.b.nextTranslation();
+        h.b.setNextKinematicTranslation({ x: n.x + fx, y: n.y, z: n.z + fz });
+        h.fix.x -= fx; h.fix.z -= fz; if (Math.hypot(h.fix.x, h.fix.z) < 0.01) h.fix = null;
+      }
+    }
+    folk.forEach((a) => { if (alive(a)) ease(a); });
+    world.step();
+    for (const a of [...heroes, ...folk]) { if (a.gone || a.dead) continue; a.prev = a.now; const p = a.b.translation(); a.now = { x: p.x, y: p.y - FEET, z: p.z, yaw: a.yaw }; }
+    if (mine) { history.push([sentSeq, mine.now.x, mine.now.z]); if (history.length > 240) history.shift(); }
+  }
+  /** Takes in a snapshot from the room. me: this player's id. */
+  function applySnap(snap) {
+    const seen = new Set();
+    for (const [id, x, y, z, yaw, speed, gr, hp, gold, down, seq] of snap.heroes || []) {
+      seen.add(id);
+      let h = heroes.find((o) => o.id === id);
+      if (!h) { h = addHero(id); teleport(h, x, y, z, yaw); }
+      h.hp = hp; h.gold = gold;
+      const wasDown = h.down; h.down = down ? 1 : 0;
+      if (id !== me) { h.target = { x, y, z, yaw, speed, grounded: !!gr }; continue; }
+      // where did we think we were after the same input? the gap is what to correct
+      let past = null; for (let i = history.length - 1; i >= 0; i--) if (history[i][0] === seq) { past = history[i]; break; }
+      const ex = x - (past ? past[1] : h.now.x), ez = z - (past ? past[2] : h.now.z);
+      if (Math.hypot(ex, ez) > 3 || down || wasDown) { teleport(h, x, y, z); history.length = 0; }
+      else if (Math.hypot(ex, ez) > 0.15) { h.fix = { x: ex, z: ez }; for (const e of history) { e[1] += ex; e[2] += ez; } }
+    }
+    for (const h of [...heroes]) if (!seen.has(h.id)) removeHero(h.id);
+    (snap.folk || []).forEach((f, i) => {
+      const a = folk[i]; if (!a || a.gone) return;
+      if (!f) return api.dropFolk(i);
+      const [x, y, z, yaw, speed, gr, dead] = f;
+      if (dead) { if (!a.dead) { a.dead = true; world.removeRigidBody(a.b); } return; }
+      a.target = { x, y, z, yaw, speed, grounded: !!gr };
+    });
+    (snap.crates || []).forEach((c, i) => {
+      const b = crates[i]?.body; if (!b) return;
+      b.setTranslation({ x: c[0], y: c[1], z: c[2] }, true); b.setRotation({ x: c[3], y: c[4], z: c[5], w: c[6] }, true);
+      b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    });
+    (snap.items || []).forEach((taken, i) => { if (items[i]) items[i].taken = !!taken; });
+    const q = snap.quest || {};
+    if (Number.isInteger(q.step)) stepAt = Math.min(q.step, L.steps.length - 1);
+    if (typeof q.left === "number") left = q.left;
+    if (typeof q.defeated === "number") defeated = q.defeated;
+    if (typeof q.got === "number") got = q.got;
+    for (const e of snap.events || []) if (!(e.type === "swing" && e.by === me)) events.push(e); // our own swing was shown already
+    if (q.over && !over) { over = q.over; if (!(snap.events || []).some((e) => e.type === q.over)) events.push({ type: over }); }
+  }
+
   // What a room sends its players: every moving thing, rounded to the centimetre, and the shared state.
   const r2 = (v) => Math.round(v * 100) / 100;
   function snapshot() {
@@ -381,23 +453,23 @@ export function createSim(RAPIER, S, opts = {}) {
     /** Advance by a frame's real time in fixed steps; returns how far into the next step the frame is (0..1). */
     advance(dt, input = {}) {
       acc = Math.min(acc + dt, STEP * 8); // a slow frame catches up to 8 steps, then the world slows rather than stalls
-      while (acc >= STEP) { step(input); acc -= STEP; }
+      while (acc >= STEP) { (me ? clientStep : step)(input); acc -= STEP; }
       return acc / STEP;
     },
-    step, snapshot, addHero, removeHero, heroes,
+    step: (i) => (me ? clientStep : step)(i), snapshot, applySnap, addHero, removeHero, heroes,
     events: () => events.splice(0),
     /** Takes out what the player can't see: a person or a building whose model failed to load. */
     dropFolk(i) { const a = folk[i]; if (a && !a.gone) { a.gone = true; if (!a.dead) world.removeRigidBody(a.b); } },
     dropPlace(i) { const c = placeCols[i]; if (c) { world.removeCollider(c, false); placeCols[i] = null; } },
     folk, items, beacon,
     crates: () => crates.map((c) => ({ p: c.body.translation(), q: c.body.rotation(), k: c.k })),
-    state: (id) => {
+    state: (id = me) => {
       const h = (id && heroes.find((x) => x.id === id)) || heroes[0] || { hp: 0, gold: 0, swingAt: -9 };
       const q = L.steps[Math.min(stepAt, L.steps.length - 1)];
       return { t, hp: h.hp, gold: h.gold, down: !!h.down, got, total: items.length, left, over, goal: q.do, step: stepAt, steps: L.steps.length, text: stepText(q), defeated, need: q.do === "defeat" ? q.count : 0, swingAt: h.swingAt, players: heroes.length };
     },
     destroy() { world.free(); },
   };
-  Object.defineProperty(api, "hero", { get: () => heroes[0] }); // the single-player hero (a room's first)
+  Object.defineProperty(api, "hero", { get: () => (me && heroes.find((h) => h.id === me)) || heroes[0] }); // this player's hero (single player: the only one)
   return api;
 }

@@ -6,6 +6,7 @@ import * as THREE from "../vendor/three/three.module.min.js";
 import { clone as cloneSkinned } from "../vendor/three/SkeletonUtils.js";
 import { PLACES, RACES, TREE_OF, rng, createSim } from "./sim.js";
 import { loadModel, loadClip, loadTracker } from "./assets.js";
+import { joinRoom } from "./room.js";
 export { PLACES, RACES };
 
 const raceUrl = (r) => `/asset-packs/toon-rts-characters/glb/characters/${RACES[r] || "human"}.glb`;
@@ -173,7 +174,15 @@ export async function createWorld(container, spec, hooks = {}) {
   let RAPIER, sim;
   try { RAPIER = await loadPhysics(); } catch (e) { quit(); throw e; }
   if (hooks.signal?.aborted) { quit(); return null; }
-  sim = createSim(RAPIER, S);
+  // a live room when there's a room server and a sign-in: the server runs the world, this page predicts its hero
+  let room = null, alone = "";
+  if (hooks.room?.url && hooks.room?.token) {
+    vText.textContent = "Opening the room…";
+    try { room = await joinRoom(hooks.room.url, hooks.room.token, S); } catch (e) { alone = e.message; }
+    if (hooks.signal?.aborted) { room?.close(); quit(); return null; }
+  }
+  sim = createSim(RAPIER, S, room ? { client: true, heroId: room.you } : {});
+  report.room = room ? room.key : null;
   const L = sim.layout, { heightAt, waterY, R } = sim;
 
   const scene = new THREE.Scene();
@@ -346,11 +355,24 @@ export async function createWorld(container, spec, hooks = {}) {
   const hero = await heroP;
   await Promise.all(loads);
   if (!hero || hooks.signal?.aborted) {
-    sim.destroy(); quit();
+    room?.close(); sim.destroy(); quit();
     if (hooks.signal?.aborted) return null;
     throw new Error("The hero couldn't load from the Grudge asset server. Try again in a moment.");
   }
   report.started = true; veil.remove();
+  if (alone) setTimeout(() => toast(`Playing alone: ${alone}`), 50);
+  const names = room ? { ...room.names } : {};
+  let roundSeen = room?.round || 0, seq = 0, sentAt = 0, lastSent = "";
+  room?.on((m) => {
+    if (m.t === "snap") sim.applySnap(m);
+    else if (m.t === "joined" || m.t === "left") { Object.assign(names, m.names); if (m.who !== room.you) toast(m.t === "joined" ? `${m.names?.[m.who] || "Someone"} joined` : "A player left"); }
+    else if (m.t === "round" && m.round > roundSeen) { roundSeen = m.round; hooks.onRestart?.(); } // a new round: everyone starts over together
+    else if (m.t === "paid") toast(m.gold ? `+${m.gold} gold to your Grudge purse` : m.error || "");
+    else if (m.t === "closed" && alive && !over) toast("Lost the room. Play again to rejoin.");
+  });
+  // other players: drawn as the world's hero race, each in their own outfit
+  const others = new Map(); // id -> look (null while loading)
+  const outfitOf = (id) => { let h = 7; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
 
   let over = null, last = performance.now(), alive = true;
   const end = (won) => {
@@ -402,11 +424,19 @@ export async function createWorld(container, spec, hooks = {}) {
     if (!alive) return;
     const dt = Math.min(0.1, (now - last) / 1000); last = now; report.frames++;
     const t = now / 1000, before = sim.hero.now;
-    const alpha = sim.advance(dt, input());
+    let inp = input();
+    if (room) { // send what changed, and at least five times a second so the server knows we're here
+      const key = JSON.stringify(inp);
+      if (key !== lastSent || now - sentAt > 200) { lastSent = key; sentAt = now; room.send({ t: "input", ...inp, seq: ++seq }); }
+      inp = { ...inp, seq };
+    }
+    const alpha = sim.advance(dt, inp);
     report.moved += Math.hypot(sim.hero.now.x - before.x, sim.hero.now.z - before.z);
     for (const e of sim.events()) {
       if (e.type === "won" || e.type === "lost") { end(e.type === "won"); continue; }
-      if (e.type === "swing") hero.gait?.play("attack", { from: 0.15, speed: 1.6 });
+      if (e.type === "swing") (e.by && room && e.by !== room.you ? others.get(e.by) : hero)?.gait?.play("attack", { from: 0.15, speed: 1.6 });
+      if (e.type === "down" && room && e.by === room.you) toast("You're down. Back on your feet in 6 s.");
+      if (e.type === "hit" && room && e.to && e.to !== room.you) { looks[e.from]?.gait?.play("attack", { from: 0.15, speed: 1.6 }); hooks.onEvent?.(e); continue; }
       if (e.type === "hit") { looks[e.from]?.gait?.play("attack", { from: 0.15, speed: 1.6 }); flash.classList.remove("on"); void flash.offsetWidth; flash.classList.add("on"); }
       if (e.type === "defeat") { const lk = looks[e.who]; if (lk) { lk.diedAt = t; if (!lk.gait?.play("die", { from: 1.3, speed: 1.2, hold: true })) lk.o.rotation.z = Math.PI / 2; } bubble(e.who, e.amount ? `+${e.amount} gold` : "", true); }
       if (e.type === "say") bubble(e.who, e.text);
@@ -423,6 +453,16 @@ export async function createWorld(container, spec, hooks = {}) {
       if (lk.diedAt != null) { lk.gait?.update(dt, 0, true); if (t - lk.diedAt > 4) { lk.o.position.y -= dt * 0.6; if (t - lk.diedAt > 7) lk.o.visible = false; } return; } // fall, lie a while, sink away
       place(lk, a, alpha); animate(lk, a, dt);
     });
+    if (room) {
+      const here = new Set();
+      for (const h of sim.heroes) {
+        if (h.id === room.you) continue;
+        here.add(h.id);
+        if (!others.has(h.id)) { others.set(h.id, null); makeActor(S.hero, true, rng(outfitOf(h.id))).then((lk) => { if (!alive || !others.has(h.id)) { if (lk) scene.remove(lk.o); return; } others.set(h.id, lk); }); }
+        const lk = others.get(h.id); if (lk) { place(lk, h, alpha); animate(lk, h, dt); lk.o.visible = !h.down; }
+      }
+      for (const [id, lk] of others) if (!here.has(id)) { if (lk) scene.remove(lk.o); others.delete(id); }
+    }
     drawBubbles(t);
     sim.crates().forEach((cr, i) => { crateMs[i].position.set(cr.p.x, cr.p.y, cr.p.z); crateMs[i].quaternion.set(cr.q.x, cr.q.y, cr.q.z, cr.q.w); });
     sim.items.forEach((it, i) => { const m = itemMs[i]; m.visible = !it.taken; if (m.visible) { m.rotation.y += dt * 2; m.position.y = it.y + Math.sin(t * 2 + it.x) * 0.25; } });
@@ -450,12 +490,12 @@ export async function createWorld(container, spec, hooks = {}) {
   wrap.focus();
 
   return {
-    report: () => { const st = sim.state(); return { ...report, triangles: renderer.info.render.triangles, calls: renderer.info.render.calls, hp: st.hp, got: st.got, over, actors: looks.filter(Boolean).length, hero: !!hero, crates: crateMs.length, steps: Math.round(st.t * 60), heroAt: { ...sim.hero.now }, grounded: sim.hero.grounded }; },
+    report: () => { const st = sim.state(); return { ...report, triangles: renderer.info.render.triangles, calls: renderer.info.render.calls, hp: st.hp, got: st.got, over, actors: looks.filter(Boolean).length, hero: !!hero, crates: crateMs.length, steps: Math.round(st.t * 60), heroAt: { ...sim.hero.now }, grounded: sim.hero.grounded, players: sim.heroes.length, others: [...others.values()].filter(Boolean).length }; },
     press: (code, ms = 400) => { keys.add(code); setTimeout(() => keys.delete(code), ms); },
     strike: () => { strikes++; },
     sim, // for tests and the playtest bot: read-only use
     destroy() {
-      alive = false; sim.destroy(); ro.disconnect();
+      alive = false; room?.close(); sim.destroy(); ro.disconnect();
       // free what this world made; models and clips stay cached for the next world
       scene.traverse((o) => { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); for (const m of [o.material].flat()) if (m && !m.userData.shared) m.dispose(); });
       renderer.dispose(); wrap.remove();

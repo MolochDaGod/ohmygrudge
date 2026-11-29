@@ -40,6 +40,10 @@ All of this runs in `js/sim.js`, so a room server can run it too.
 - **Quests:** up to five steps done in order. A step can `visit` a building, `talk` to someone of a race (who answers with `reply`), `collect` items, `defeat` raiders, `reach` the beacon or `survive`. Steps the world can't stage are dropped, such as a building that isn't there or nobody to talk to. A world with only a `goal` has a one-step quest, so older saves play as before. `defeat` is also a goal type.
 - **Gold:** the world counts the gold you earn and shows it. Paying it into a player's Grudge Hub purse needs a game key, which only a server holds (players can't pay themselves), so the payout is made by the room server in the multiplayer step.
 
+### Multiplayer rooms
+
+When the page names a room server (`<meta name="grudge-rooms">`) and the player is signed in, the world opens as a live room on `apps/grudge-rooms`: the server runs `js/sim.js`, every player sees everyone else, and gold is paid into the Grudge Hub when the room wins. `js/room.js` joins the room; in a room `createSim(…, { client: true, heroId })` predicts the player's own hero and eases everything else toward the server's snapshots. If the room server can't be reached in 4 s, the world is played alone and says so. See `apps/grudge-rooms/README.md` to deploy it.
+
 ### Loading
 
 `js/assets.js` is one queue for the page: at most six downloads at once, with progress counted in bytes. Each model and clip is parsed once and shared by every world after that, so Play again starts at once; a world's teardown frees only what that world made. A world shows a progress bar until everything it needs has arrived. The CDN answers a missing path with an HTML page rather than a 404, so anything that doesn't parse counts as failed: a missing building or person is left out of the physics as well as the picture.
