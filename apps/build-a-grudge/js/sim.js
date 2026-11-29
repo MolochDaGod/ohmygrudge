@@ -126,7 +126,8 @@ export function layoutWorld(S) {
   // places stand on their pads
   const places = S.places.filter((p) => PLACES[p.kind]).map((p) => ({ ...p, y: heightAt(p.x, p.z), a: (p.turn || 0) * Math.PI / 180 }));
   const feet = places.map(footprint);
-  const withPlaces = solids, offPlaces = (x, z, r) => feet.every((f) => edgeDistance(f, x, z) > r + 0.4);
+  // people and crates also keep clear of small rocks (which are solid too, but never kept trees and items apart)
+  const withPlaces = [...solids, ...rocks.filter((r) => r.k <= 1).map((r) => ({ x: r.x, z: r.z, r: r.k * 0.95 }))], offPlaces = (x, z, r) => feet.every((f) => edgeDistance(f, x, z) > r + 0.4);
 
   // folk: each has its own generators (outfit, spawn, wander), so load order and model details never move anyone
   const folk = [];
