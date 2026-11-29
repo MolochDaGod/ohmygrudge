@@ -1,7 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   // The SDK's API report concatenates the declarations of several modules, so names repeat.
-  "ignorePatterns": ["packages/game-sdk/api/**"],
+  // Third-party code vendored as-is (Three.js, Rapier) is checked by its own project, not here.
+  "ignorePatterns": ["packages/game-sdk/api/**", "apps/*/vendor/**"],
   "rules": {
     "no-unused-vars": [
       "error",
