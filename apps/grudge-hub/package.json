@@ -1,0 +1,19 @@
+{
+  "name": "grudge-hub",
+  "version": "0.1.0",
+  "description": "Grudge Studio's own account service: one Grudge ID, one character and one gold purse that the server keeps, in every Grudge game.",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "HUB_DEV_AUTH=1 HUB_DATA_FILE=.data/hub.json node --watch server/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "optionalDependencies": {
+    "pg": "^8.16.0"
+  }
+}
