@@ -263,9 +263,8 @@ test("a player's copy predicts its own hero and follows the server for everythin
   const server = createSim(RAPIER, S, { noHero: true });
   server.addHero("ana"); server.addHero("bo");
   const ana = createSim(RAPIER, S, { client: true, heroId: "ana" });
-  let seq = 0;
   for (let i = 0; i < 6 * 60; i++) {
-    const mine = { x: 1, z: -0.4, run: true, seq: (seq = Math.floor(i / 2) + 1) }; // a new input every other step
+    const mine = { x: 1, z: -0.4, run: true, seq: Math.floor(i / 2) + 1 }; // a new input every other step
     ana.step(mine);
     server.step({ ana: mine, bo: { x: -1, z: 0.2 } });
     if (i % 3 === 2) { const s = server.snapshot(); s.events = server.events(); ana.applySnap(s); } // 20 snapshots a second
