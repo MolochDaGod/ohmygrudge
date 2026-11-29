@@ -1,0 +1,8 @@
+{
+  "name": "build-a-grudge-playtest",
+  "private": true,
+  "type": "module",
+  "description": "Headless playtest of generated 3D worlds, run by CI on every pull request that touches the game builder.",
+  "scripts": { "playtest": "node playtest.mjs" },
+  "devDependencies": { "playwright": "^1.65.1" }
+}

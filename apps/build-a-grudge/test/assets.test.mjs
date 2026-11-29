@@ -51,3 +51,18 @@ test("a world opened while a file is downloading follows that download's progres
     assert.equal(second.at(-1).done, 1); assert.equal(second.at(-1).failed, 0); assert.equal(second.at(-1).fraction, 1);
   } finally { globalThis.fetch = real; }
 });
+
+test("the newest request downloads first once the queue is full", async () => {
+  const real = globalThis.fetch, order = [], gates = [];
+  globalThis.fetch = (url) => { order.push(url.split("/").pop()); return new Promise((ok) => gates.push(() => ok(reply("{}", "application/json")))); };
+  try {
+    const first = Array.from({ length: 8 }, (_, i) => loadClip(`q/old${i}`));
+    await new Promise((r) => setTimeout(r, 10));
+    const mine = loadClip("q/new");
+    await new Promise((r) => setTimeout(r, 10));
+    gates.shift()(); await new Promise((r) => setTimeout(r, 10));
+    assert.equal(order[6], "new.json", `queue order ${order.join(" ")}`);
+    while (gates.length) { gates.shift()(); await new Promise((r) => setTimeout(r, 5)); }
+    await Promise.all([...first, mine]);
+  } finally { globalThis.fetch = real; }
+});

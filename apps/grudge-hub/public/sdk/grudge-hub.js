@@ -14,12 +14,12 @@
     var url = new URL(location.href), hash = new URLSearchParams(url.hash.replace(/^#/, ""));
     var t = hash.get("sso_token") || hash.get("grudge_token") || hash.get("token") || url.searchParams.get("sso_token") || url.searchParams.get("grudge_token") || url.searchParams.get("token");
     if (!t) return;
-    try { localStorage.setItem(TOKEN, t); } catch (e) {}
+    try { localStorage.setItem(TOKEN, t); } catch {}
     ["sso_token", "grudge_token", "token", "grudge_id", "grudgeId", "username"].forEach(function (k) { url.searchParams.delete(k); hash.delete(k); });
     var h = hash.toString();
     history.replaceState(null, "", url.pathname + url.search + (h ? "#" + h : ""));
   }
-  function token() { try { return localStorage.getItem(TOKEN) || ""; } catch (e) { return ""; } }
+  function token() { try { return localStorage.getItem(TOKEN) || ""; } catch { return ""; } }
 
   function HubError(status, body) {
     var e = new Error((body && body.message) || "the Grudge Hub said no (" + status + ")");
@@ -40,7 +40,7 @@
       body: body ? JSON.stringify(body) : undefined,
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
-        if (r.status === 401 && j.error === "unauthorized") { try { localStorage.removeItem(TOKEN); } catch (e) {} self.account = null; }
+        if (r.status === 401 && j.error === "unauthorized") { try { localStorage.removeItem(TOKEN); } catch {} self.account = null; }
         if (!r.ok) throw HubError(r.status, j);
         return j;
       });
@@ -53,7 +53,7 @@
     u.searchParams.set("app", this.app);
     location.href = u.toString();
   };
-  Client.prototype.signOut = function () { try { localStorage.removeItem(TOKEN); } catch (e) {} this.account = null; };
+  Client.prototype.signOut = function () { try { localStorage.removeItem(TOKEN); } catch {} this.account = null; };
   Client.prototype.me = function () { var s = this; return this.call("GET", "/v1/me").then(function (j) { return (s.account = j.account); }); };
   Client.prototype.visit = function () {
     var s = this;

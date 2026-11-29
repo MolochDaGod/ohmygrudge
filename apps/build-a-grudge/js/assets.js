@@ -16,7 +16,9 @@ function slot() {
   if (running < MAX_AT_ONCE) { running++; return Promise.resolve(); }
   return new Promise((ok) => waiting.push(ok));
 }
-function release() { const next = waiting.shift(); if (next) next(); else running--; }
+// Newest first: a world opened after leaving another mid-load gets its files ahead of the ones it left queued
+// (those still download after, and stay cached for when that world is opened again).
+function release() { const next = waiting.pop(); if (next) next(); else running--; }
 
 /** Downloads a URL as bytes, reporting progress; never more than six at once. */
 async function fetchBytes(url, onBytes, signal) {
@@ -59,7 +61,7 @@ export function loadTracker(onChange) {
 // world mid-load and open it again, and the new world's bar follows the download already under way.
 const live = new Map(); // url -> { got, size, subs: Set<track> }
 function watch(url, t) {
-  if (!t) return;
+  if (!t || (parsed.has(url) && !live.has(url))) return; // already downloaded: nothing to follow
   let e = live.get(url); if (!e) live.set(url, (e = { got: 0, size: 0, subs: new Set() }));
   e.subs.add(t); if (e.size) t.bytes(e.got, e.size);
 }
