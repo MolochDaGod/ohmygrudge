@@ -303,7 +303,7 @@ export async function createWorld(container, spec, hooks = {}) {
   wrap.addEventListener("pointermove", (e) => {
     if (stick && e.pointerId === stick.id) { stick.dx = Math.max(-1, Math.min(1, (e.clientX - stick.x) / 50)); stick.dy = Math.max(-1, Math.min(1, (e.clientY - stick.y) / 50)); return; }
     if (!drag || e.pointerId !== drag.id) return;
-    yaw -= (e.clientX - drag.x) * 0.005; pitch = Math.min(1.1, Math.max(0.05, pitch + (e.clientY - drag.y) * 0.004)); drag = { id: drag.id, x: e.clientX, y: e.clientY };
+    yaw -= (e.clientX - drag.x) * 0.005; pitch = Math.min(1.1, Math.max(0.05, pitch + (e.clientY - drag.y) * 0.004)); drag.x = e.clientX; drag.y = e.clientY; // keep where and when it started, so a click with a little jitter still strikes
   });
   const lift = (e) => {
     if (stick && e.pointerId === stick.id) stick = null;

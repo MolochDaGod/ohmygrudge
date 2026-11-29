@@ -290,3 +290,36 @@ test("in a room, a player's own strike is only shown, never landed by the copy",
   assert.equal(c.folk[0].hp, c.folk[0].max, "the copy took no health off");
   c.destroy(); server.destroy();
 });
+
+test("each near rule keeps its own distance", () => {
+  const sim = createSim(RAPIER, flat({ folk: [{ race: "dwarf", count: 1, mood: "guard", rules: [{ when: "near", do: "say", text: "Hail!", dist: 20 }, { when: "near", do: "give", gold: 9, text: "For you.", dist: 2 }] }] }));
+  const [dw] = sim.folk;
+  walkTo(sim, () => dw.now.x, () => dw.now.z, 12); // inside 20 m, outside 2 m
+  assert.ok(sim.events().some((e) => e.text === "Hail!"), "greets from afar");
+  assert.equal(sim.state().gold, 0, "no gold yet at 12 m");
+  walkTo(sim, () => dw.now.x, () => dw.now.z, 1.6);
+  assert.equal(sim.state().gold, 9, "gold up close");
+  sim.destroy();
+});
+
+test("defeat counts raiders only, and a one-raider goal needs one", () => {
+  assert.equal(clean({ goal: { type: "defeat", count: 1 } }).goal.count, 1);
+  const sim = createSim(RAPIER, flat({ goal: { type: "defeat", count: 1 }, folk: [{ race: "elf", count: 1, mood: "wander" }, { race: "orc", count: 1, mood: "guard" }] }));
+  // no raiders at all: clean() brought some in, and the goal still asks for one
+  assert.equal(sim.layout.steps[0].count, 1);
+  const elf = sim.folk.find((a) => a.race === "elf");
+  for (let n = 1; n <= 8 && !elf.dead; n++) { walkTo(sim, () => elf.now.x, () => elf.now.z, 1.6); face(sim, elf.now.x, elf.now.z); for (let i = 0; i < 40; i++) sim.step({ attack: n }); }
+  assert.ok(elf.dead, "the elf went down");
+  assert.equal(sim.state().defeated, 0, "a townsperson you turned on isn't a raider");
+  assert.equal(sim.state().over, null);
+  sim.destroy();
+});
+
+test("a quest step whose people never stood up is skipped, not stranded", () => {
+  const S = flat({ folk: [{ race: "elf", count: 1, mood: "wander" }, { race: "orc", count: 2, mood: "hostile" }], quest: [{ do: "talk", race: "elf", reply: "Hi" }, { do: "defeat", count: 2 }, { do: "survive", time: 20 }] });
+  const sim = createSim(RAPIER, S);
+  sim.folk.forEach((a, i) => sim.dropFolk(i)); // every model failed to load
+  for (let i = 0; i < 5; i++) sim.step({});
+  assert.equal(sim.state().goal, "survive", `stuck on ${sim.state().goal}`);
+  sim.destroy();
+});

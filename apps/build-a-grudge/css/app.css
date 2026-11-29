@@ -176,7 +176,8 @@ form.ask button, .go {
 @keyframes hurt { from { opacity: 1; } to { opacity: 0; } }
 .world-strike { position: absolute; right: 22px; bottom: 26px; width: 84px; height: 84px; border-radius: 50%; border: 2px solid var(--gold); background: #070604aa; color: var(--gold); font: 600 15px/1 inherit; touch-action: none; }
 .world-strike:active { background: #3a2a10cc; }
-@media (prefers-reduced-motion: reduce) { .world-toast, .world-flash.on { animation-duration: .01s; } }
+@media (prefers-reduced-motion: reduce) { .world-toast { animation-name: toast-still; } .world-flash.on { animation-duration: .01s; } }
+@keyframes toast-still { 0%, 92% { opacity: 1; } 100% { opacity: 0; } } /* shown for its full time, with no movement */
 .world-end { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; background: #07060499; }
 .world-end h2 { margin: 0; font-family: Fraunces, serif; font-size: 40px; color: var(--gold); }
 .world-end.lost h2 { color: #ff8a6a; }
