@@ -155,7 +155,7 @@ test("the page and SDK are served, and paths can't climb out of public/", async 
   const h = await boot();
   const page = await fetch(h.base + "/");
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Grudge Hub/);
+  assert.match(await page.text(), /play every Grudge Studio game/);
   const sdk = await fetch(h.base + "/sdk/grudge-hub.js");
   assert.equal(sdk.headers.get("access-control-allow-origin"), "*");
   const raw = (path) => new Promise((ok) => http.get(h.base + "/", { path }, (r) => { r.resume(); ok(r.statusCode); }));
@@ -184,4 +184,27 @@ test("a file store that fails to write applies nothing", async () => {
   await assert.rejects(s.tx(async (t) => { await t.put("account", "a", { gold: 0 }); await t.ledger({ uid: "a", delta: -10, at: 1 }); }), /ENOSPC/);
   assert.equal((await s.read("account", "a")).gold, 10);
   assert.equal(s.rows.length, 0);
+});
+
+test("the front page reads who is online, where they are, and each game's lobby and top earners", async () => {
+  const h = await boot();
+  await h.call("POST", "/v1/admin/games/spawn-poker/fund", A, { n: 500 });
+  await h.call("POST", "/v1/me/visit", P("kay"), { game: "spawn-poker" });
+  await h.call("POST", "/v1/me/visit", P("lou"), { game: "spawn-poker" });
+  await h.call("POST", "/v1/me/visit", P("max"), { game: "grudge-links" });
+  await h.call("POST", "/v1/games/spawn-poker/earn", G("spawn-poker", "poker-secret"), { uid: "dev-lou", n: 90 });
+  await h.call("POST", "/v1/games/spawn-poker/earn", G("spawn-poker", "poker-secret"), { uid: "dev-kay", n: 30 });
+  const live = await h.call("GET", "/v1/live");
+  assert.equal(live.online, 3);
+  assert.equal(live.playing["spawn-poker"], 2);
+  assert.equal(live.feed[0].name, "max");
+  assert.equal(live.feed.some((f) => "uid" in f), false, "the feed carries names, never ids");
+  const lob = await h.call("GET", "/v1/games/spawn-poker/lobby");
+  assert.deepEqual(lob.here.map((p) => p.name).sort(), ["kay", "lou"]);
+  assert.deepEqual(lob.top.map((r) => [r.name, r.earned]), [["lou", 90], ["kay", 30]]);
+  assert.equal(lob.game.cover.startsWith("https://"), true);
+  h.tick(11 * 60_000);
+  assert.equal((await h.call("GET", "/v1/live")).online, 0, "ten quiet minutes and you're not online");
+  assert.equal((await h.call("GET", "/v1/games/nope/lobby")).status, 404);
+  await h.close();
 });

@@ -43,6 +43,8 @@ export function createHub({ store, env = process.env, now = () => Date.now(), fe
     ["GET", /^\/v1\/games$/, async () => ({ games: await Promise.all(GAMES.map(async (g) => {
       const t = await hub.treasury(g.id); return { ...publicGame(g), treasury: t.treasury, paid: t.paid, packsLeft: PACKS.cap - t.packCount };
     })) })],
+    ["GET", /^\/v1\/live$/, async () => hub.live()],
+    ["GET", /^\/v1\/games\/([\w-]+)\/lobby$/, async ({ m }) => ({ game: publicGame(gameOf(m[1]) || {}), ...(await hub.lobby(m[1])) })],
     ["GET", /^\/v1\/drops$/, async () => ({ drops: (await hub.drops()).map(({ id, game, amount, why, on }) => ({ id, game, amount, why, on })) })],
 
     ["GET", /^\/v1\/me$/, async ({ h }) => ({ account: await hub.me(await auth.player(h)) })],
@@ -97,7 +99,7 @@ export function createHub({ store, env = process.env, now = () => Date.now(), fe
     try {
       const data = await readFile(file);
       res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
-        ...(extname(file) === ".html" && { "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://id.grudge-studio.com" }),
+        ...(extname(file) === ".html" && { "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'self'; img-src 'self' data: https://www.spawn.co https://assets.grudge-studio.com; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://id.grudge-studio.com" }),
         ...(rel.startsWith("sdk/") && { "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=300" }) });
       res.end(data);
     } catch { res.writeHead(404, { "Content-Type": "text/plain" }); res.end("not found"); }

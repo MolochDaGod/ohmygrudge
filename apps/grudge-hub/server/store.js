@@ -15,6 +15,12 @@ export class MemoryStore {
   async read(kind, id) { return clone(this.docs.get(this.key(kind, id))); }
   async history(uid, limit = 50) { return this.rows.filter((r) => r.uid === uid).slice(-limit).reverse(); }
   async gameHistory(game, limit = 50) { return this.rows.filter((r) => r.game === game).slice(-limit).reverse(); }
+  // top earners in one game: gold paid to each player there, all time
+  async board(game, limit = 10) {
+    const sum = new Map();
+    for (const r of this.rows) if (r.game === game && r.uid && r.delta > 0) sum.set(r.uid, (sum.get(r.uid) || 0) + r.delta);
+    return [...sum].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([uid, earned]) => ({ uid, earned }));
+  }
   tx(fn) {
     const run = this.chain.then(async () => {
       const over = new Map(), rows = [];
@@ -73,6 +79,10 @@ export class PgStore {
   async read(kind, id) { const r = await this.pool.query("SELECT data FROM hub_docs WHERE kind=$1 AND id=$2", [kind, id]); return r.rows[0]?.data ?? null; }
   async history(uid, limit = 50) { return (await this.pool.query("SELECT * FROM hub_ledger WHERE uid=$1 ORDER BY seq DESC LIMIT $2", [uid, limit])).rows.map(num); }
   async gameHistory(game, limit = 50) { return (await this.pool.query("SELECT * FROM hub_ledger WHERE game=$1 ORDER BY seq DESC LIMIT $2", [game, limit])).rows.map(num); }
+  async board(game, limit = 10) {
+    const r = await this.pool.query("SELECT uid, SUM(delta) AS earned FROM hub_ledger WHERE game=$1 AND uid IS NOT NULL AND delta > 0 GROUP BY uid ORDER BY earned DESC LIMIT $2", [game, limit]);
+    return r.rows.map((x) => ({ uid: x.uid, earned: Number(x.earned) }));
+  }
   async tx(fn) {
     const c = await this.pool.connect();
     try {

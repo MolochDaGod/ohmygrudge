@@ -4,6 +4,9 @@
 import { ATTRS, START, xpToNext, CAP, DROPS, PACKS, CONTRACT, LIMITS } from "./rules.js";
 import { gameOf } from "./games.js";
 
+// "online" = opened a Grudge game in the last 10 minutes; the feed keeps the last 30 arrivals.
+export const LIVE = { onlineMs: 10 * 60_000, keepMs: 30 * 60_000, feedGapMs: 10 * 60_000, feedMax: 30 };
+
 export class HubError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
@@ -99,6 +102,13 @@ export class Hub {
         rewards.push({ id: d.id, n, why: d.why, game: g.name });
       }
       await t.put("account", a.uid, a);
+      // presence and the activity feed: who opened which game, last half hour, newest first (names only, no ids)
+      const live = (await t.get("flag", "live")) || { seen: {}, feed: [] };
+      const fresh = Object.fromEntries(Object.entries(live.seen || {}).filter(([, v]) => now - v.at < LIVE.keepMs));
+      const back = fresh[a.uid]?.game === g.id && now - fresh[a.uid].at < LIVE.feedGapMs;
+      fresh[a.uid] = { name: a.name || "a player", game: g.id, at: now };
+      const feed = back ? live.feed : [{ name: a.name || "a player", game: g.id, at: now, kind: playedBefore ? "back" : "first" }, ...(live.feed || [])].slice(0, LIVE.feedMax);
+      await t.put("flag", "live", { seen: fresh, feed });
       return { account: view(a), rewards };
     });
   }
@@ -221,6 +231,20 @@ export class Hub {
   setDrop(id, on) {
     if (!DROPS.some((d) => d.id === id)) throw new HubError(404, "no_drop", "no such drop");
     return this.store.tx(async (t) => { const f = (await t.get("flag", "drops")) || {}; f[id] = !!on; await t.put("flag", "drops", f); return f; });
+  }
+  // what the front page shows: how many are online, how many in each game, and who just arrived where
+  async live() {
+    const live = (await this.store.read("flag", "live")) || { seen: {}, feed: [] }, now = this.now(), playing = {};
+    const on = Object.values(live.seen || {}).filter((v) => now - v.at < LIVE.onlineMs);
+    for (const v of on) playing[v.game] = (playing[v.game] || 0) + 1;
+    return { online: on.length, playing, feed: (live.feed || []).filter((f) => now - f.at < LIVE.keepMs).slice(0, 20) };
+  }
+  // one game's lobby: its treasury and paid total, who is in it now, and its top earners
+  async lobby(gameId) {
+    const g = knownGame(gameId), t = await this.treasury(g.id), live = (await this.store.read("flag", "live")) || { seen: {} }, now = this.now();
+    const here = Object.values(live.seen || {}).filter((v) => v.game === g.id && now - v.at < LIVE.onlineMs).map((v) => ({ name: v.name, at: v.at }));
+    const top = await Promise.all((await this.store.board(g.id, 10)).map(async (r) => ({ name: (await this.store.read("account", r.uid))?.name || "a player", earned: r.earned })));
+    return { treasury: t.treasury, paid: t.paid, packsLeft: PACKS.cap - t.packCount, here, top };
   }
   async treasury(gameId) { const g = knownGame(gameId); return (await this.store.read("game", g.id)) || freshGame(g.id); }
 }
