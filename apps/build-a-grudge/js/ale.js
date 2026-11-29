@@ -40,7 +40,7 @@ export async function askAle(text) {
   }
 }
 
-/** @deprecated kept for old links; ALE now writes games (maker.js). Remove after 2027-01. */
+// The closest starter to an idea: where the room goes when ALE can't write a new game this time.
 export function pickGame(text) {
   const t = text.toLowerCase();
   if (/arena|fight|shoot|battle/.test(t)) return "starter-grudge-arena";

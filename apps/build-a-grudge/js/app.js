@@ -1,6 +1,6 @@
 import { STARTERS } from "../engine/starters.js";
 import { createPlayer } from "./player.js";
-import { askAle } from "./ale.js";
+import { askAle, pickGame } from "./ale.js";
 import { makeGame, madeGames, keepGame, forgetGame } from "./maker.js";
 import { ingest, session, startLogin, signOut } from "./auth.js";
 
@@ -95,11 +95,11 @@ async function make(text) {
     making = false;
     location.hash = "#/play/" + row.id;
   } catch {
+    // ALE couldn't write a playable game this time: open the closest starter, as the room always did, and say so
     making = false;
     destroyPlayer();
-    view.innerHTML = `<section class="hero"><h1>ALE couldn't finish that one.</h1>
-      <p class="quiet">The writers didn't answer. Try again in a moment, or play a starter.</p>${rail()}
-      <p><a class="go" href="#/">Back</a></p></section>`;
+    sessionStorage.setItem("bag.speech", "I couldn't finish a new game for that just now, so here's the closest one you can play. Ask again in a moment and I'll write it.");
+    location.hash = "#/play/" + pickGame(text);
   }
 }
 
