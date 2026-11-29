@@ -334,10 +334,11 @@ export function createSim(RAPIER, S, opts = {}) {
     world.step();
     for (const a of [hero, ...folk]) { if (a.gone || a.dead) continue; a.prev = a.now; const p = a.b.translation(); a.now = { x: p.x, y: p.y - FEET, z: p.z, yaw: a.yaw }; }
     if (!over) {
-      for (const it of items) if (!it.taken && world.intersectionPair(hero.c, it.col)) { it.taken = true; got++; events.push({ type: "collect", got }); }
-      while (!over && stepDone(L.steps[stepAt])) nextStep();
+      // a hero brought down this step has lost, even if the goal would also have been met this step
       if (hero.now.y < waterY - 0.6) hp -= STEP * (S.biome === "volcanic" ? 60 : 8);
       if (hp <= 0) end(false);
+      for (const it of items) if (!over && !it.taken && world.intersectionPair(hero.c, it.col)) { it.taken = true; got++; events.push({ type: "collect", got }); }
+      while (!over && stepDone(L.steps[stepAt])) nextStep();
     }
   }
 
