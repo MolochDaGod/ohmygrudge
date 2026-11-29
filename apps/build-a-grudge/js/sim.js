@@ -169,7 +169,7 @@ export function layoutWorld(S) {
 }
 
 // ---- physics and rules ----
-export function createSim(RAPIER, S, opts = {}) {
+export function createSim(RAPIER, S) {
   const L = layoutWorld(S), { R, waterY, heightAt, SEG } = L.terrain, R9 = RAPIER;
   const world = new R9.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = STEP;

@@ -40,3 +40,7 @@ Run the simulation tests with `node --test apps/build-a-grudge/test/*.test.mjs` 
 The spec is data, never code: `clean()` clamps every field and drops unknown names. When no writer answers, `fromIdea()` builds a spec from the sentence's keywords. Controls: WASD or arrows, Shift to run, Space to jump, drag to look. On touch screens the left half is a thumbstick and the right half looks.
 
 Three.js r170 is vendored in `vendor/three/` (MIT) and Rapier 0.21 (`@dimforge/rapier3d-compat`, its WebAssembly inlined) in `vendor/rapier/` (Apache-2.0). Rapier loads only when a 3D world opens; the page's CSP allows `'wasm-unsafe-eval'` for it.
+
+### Review gate
+
+`.github/workflows/grudge.yml` runs on every pull request that touches the game builder, the Grudge Hub or the room server: the unit tests of all three, then `test/playtest/playtest.mjs`, which opens worlds made from three sentences in headless Chromium, walks the hero, and fails if a world doesn't start, the hero doesn't move or stay on the ground, or the page logs an error. Its screenshots are attached to the run as `playtest-screenshots`, and a summary table goes on the run's page. Run it locally with `npm install && npx playwright install chromium && node playtest.mjs` in `test/playtest/`.

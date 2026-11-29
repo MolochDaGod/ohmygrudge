@@ -43,26 +43,26 @@ const BOT = `(function () {
 
 // Saves live in the page, one entry per game (the sandboxed frame can't keep them). At most 64 keys, 16 KB.
 const SAVES = 'bag.save:';
-function readSaves(id) { try { return id ? JSON.parse(localStorage.getItem(SAVES + id) || '{}') : null; } catch (e) { return {}; } }
+function readSaves(id) { try { return id ? JSON.parse(localStorage.getItem(SAVES + id) || '{}') : null; } catch { return {}; } }
 function writeSave(id, key, value) {
   if (!id || typeof key !== 'string' || key.length > 64) return;
   const all = readSaves(id) || {};
   all[key] = value;
   const text = JSON.stringify(all);
   if (Object.keys(all).length > 64 || text.length > 16384) return;
-  try { localStorage.setItem(SAVES + id, text); } catch (e) { /* storage full: the game keeps it for this visit */ }
+  try { localStorage.setItem(SAVES + id, text); } catch { /* storage full: the game keeps it for this visit */ }
 }
 
 async function buildDoc(code, withBot, saves) {
   const eng = await engine();
   const head = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body>\n' +
-    '<script>window.__GF_SAVES=' + (saves ? JSON.stringify(saves).replace(/</g, '\\u003c') : 'null') + ';<\/script>\n' +
-    '<script>' + eng + '<\/script>\n<script>window.__GF_LINES=[@@S,@@E];<\/script>\n<script>\n';
+    '<script>window.__GF_SAVES=' + (saves ? JSON.stringify(saves).replace(/</g, '\\u003c') : 'null') + ';</script>\n' +
+    '<script>' + eng + '</script>\n<script>window.__GF_LINES=[@@S,@@E];</script>\n<script>\n';
   const start = head.split('\n').length;
   const safe = String(code || '').replace(/<\/script/gi, '<\\/script');
   const end = start + safe.split('\n').length - 1;
-  return head.replace('@@S', start).replace('@@E', end) + safe + '\n<\/script>' + (withBot ? '\n<script>' + BOT + '<\/script>' : '') + '</body></html>';
+  return head.replace('@@S', start).replace('@@E', end) + safe + '\n</script>' + (withBot ? '\n<script>' + BOT + '</script>' : '') + '</body></html>';
 }
 
 export async function createPlayer(container, code, h = {}) {
@@ -100,7 +100,7 @@ export async function createPlayer(container, code, h = {}) {
     window.removeEventListener('message', onMsg);
     iframe.remove();
     wrap.textContent = 'This game tried to leave its frame, so it was stopped.';
-    h.onError && h.onError({ message: 'The game navigated its frame away.', line: null });
+    h.onError?.({ message: 'The game navigated its frame away.', line: null });
   });
   const onMsg = e => {
     if (e.source !== iframe.contentWindow) return;
@@ -108,20 +108,20 @@ export async function createPlayer(container, code, h = {}) {
     // one load per player: the game document goes to the first play.html that asks, never again
     if (d.type === 'grudge:frame') { if (!sent) { sent = true; iframe.contentWindow.postMessage({ type: 'grudge:load', html: doc }, '*'); } }
     else if (d.type === 'grudge:save') writeSave(h.id, d.key, d.value);
-    else if (d.type === 'grudge:ready') h.onReady && h.onReady();
-    else if (d.type === 'grudge:error') h.onError && h.onError(d);
-    else if (d.type === 'grudge:test') h.onTest && h.onTest(d.report);
+    else if (d.type === 'grudge:ready') h.onReady?.();
+    else if (d.type === 'grudge:error') h.onError?.(d);
+    else if (d.type === 'grudge:test') h.onTest?.(d.report);
     else if (d.type === 'grudge:snapshot' && pending[d.id]) { const cb = pending[d.id]; delete pending[d.id]; cb(d.data); }
   };
   window.addEventListener('message', onMsg);
 
   return {
     iframe, wrap,
-    focus() { try { iframe.focus(); iframe.contentWindow.postMessage({ type: 'grudge:focus' }, '*'); } catch (e) {} },
+    focus() { try { iframe.focus(); iframe.contentWindow.postMessage({ type: 'grudge:focus' }, '*'); } catch {} },
     snapshot() {
       return new Promise(res => {
         const id = ++n; pending[id] = res;
-        try { iframe.contentWindow.postMessage({ type: 'grudge:snapshot', id }, '*'); } catch (e) { res(null); }
+        try { iframe.contentWindow.postMessage({ type: 'grudge:snapshot', id }, '*'); } catch { res(null); }
         setTimeout(() => { if (pending[id]) { delete pending[id]; res(null); } }, 1500);
       });
     },
