@@ -24,9 +24,16 @@ export class MemoryStore {
         ledger: async (row) => { rows.push({ ...row }); },
       };
       const out = await fn(t);
+      if (!over.size && !rows.length) return out;
+      const was = new Map([...over.keys()].map((k) => [k, this.docs.get(k)])), n0 = this.rows.length;
       for (const [k, v] of over) this.docs.set(k, v);
       for (const r of rows) this.rows.push({ seq: this.rows.length + 1, ...r });
-      if (over.size || rows.length) this.saved?.();
+      try { this.saved?.(); }
+      catch (e) { // the file didn't take it, so neither does memory: all or nothing
+        for (const [k, v] of was) v === undefined ? this.docs.delete(k) : this.docs.set(k, v);
+        this.rows.length = n0;
+        throw e;
+      }
       return out;
     });
     this.chain = run.catch(() => {});

@@ -38,11 +38,11 @@ Browser (any web game, any host):
 <script src="https://hub.grudge-studio.com/sdk/grudge-hub.js"></script>
 <script>
   const hub = await GrudgeHub.connect({ hub: "https://hub.grudge-studio.com", game: "spawn-poker" });
-  if (!hub.signedIn()) hub.signIn();          // Grudge ID, then back here
+  if (!hub.signedIn()) { hub.signIn(); return; } // Grudge ID, then back here
   hub.account.gold;                            // the one purse
   hub.rewards;                                 // studio drops paid on this visit
   await hub.spend(20, "club upgrade", "upgrade-" + crypto.randomUUID());
-  await hub.stake("table-7", 40);              // into a contract the game server settles
+  await hub.stake("table-7", 40, "stake-" + crypto.randomUUID()); // into a contract the game server settles
 </script>
 ```
 

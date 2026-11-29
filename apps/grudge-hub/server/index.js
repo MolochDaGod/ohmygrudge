@@ -1,6 +1,9 @@
 // node server/index.js — starts the Grudge Hub on PORT (default 8787).
 import { createHub } from "./app.js";
 import { openStore } from "./store.js";
+import { existsSync } from "node:fs";
+
+if (existsSync(".env")) process.loadEnvFile(".env"); // values already in the environment win
 
 const store = await openStore();
 const { server, auth } = createHub({ store });

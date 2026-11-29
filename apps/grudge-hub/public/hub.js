@@ -22,15 +22,15 @@
     var byId = {}; games.forEach(function (g) { byId[g.id] = g; });
     var pct = Math.min(100, Math.round((a.xp / a.xpToNext) * 100));
     var attrs = Object.keys(a.attrs).map(function (k) {
-      return '<div class="attr"><b>' + k + '</b><i><s data-w="' + Math.round((a.attrs[k] / 60) * 100) + '"></s></i><span>' + a.attrs[k] + "</span></div>";
+      return '<div class="attr"><b>' + esc(k) + '</b><i><s data-w="' + Math.round((Number(a.attrs[k]) / 60) * 100) + '"></s></i><span>' + n(a.attrs[k]) + "</span></div>";
     }).join("");
     var stamps = Object.keys(a.stamps || {}).map(function (id) { var g = byId[id]; return '<span class="chip">' + (g ? esc(g.icon + " " + g.name) : esc(id)) + "</span>"; }).join("") || '<span class="dim">no games yet</span>';
     var rows = ledger.map(function (r) {
       return '<li><span class="' + (r.delta > 0 ? "up" : "down") + '">' + (r.delta > 0 ? "+" : "") + n(r.delta) + "</span><span>" + esc(r.why) + '</span><span class="dim">' + esc(byId[r.game] ? byId[r.game].name : r.game || "hub") + " · " + ago(r.at) + "</span></li>";
     }).join("") || '<li class="dim">no gold moved yet</li>';
-    var packs = Object.values(a.packs || {}).map(function (p) { return '<span class="chip cyan">🃏 Pack #' + p.n + " of " + p.of + " · " + esc(p.why) + "</span>"; }).join("");
+    var packs = Object.values(a.packs || {}).map(function (p) { return '<span class="chip cyan">🃏 Pack #' + n(p.n) + " of " + n(p.of) + " · " + esc(p.why) + "</span>"; }).join("");
     return '<section class="card hero">' +
-      '<div class="lvl">' + a.level + '</div><div class="grow"><h2>' + esc(a.name || "Grudge player") + '</h2><div class="xp"><s data-w="' + pct + '"></s></div><small class="dim">' + n(a.xp) + " / " + n(a.xpToNext) + " xp · level " + a.level + "</small></div>" +
+      '<div class="lvl">' + n(a.level) + '</div><div class="grow"><h2>' + esc(a.name || "Grudge player") + '</h2><div class="xp"><s data-w="' + pct + '"></s></div><small class="dim">' + n(a.xp) + " / " + n(a.xpToNext) + " xp · level " + n(a.level) + "</small></div>" +
       '<div class="gold"><span>🪙</span><b>' + n(a.gold) + "</b><small>gold</small></div></section>" +
       '<div class="grid2"><section class="card"><h3>Character</h3>' + attrs + '</section>' +
       '<section class="card"><h3>ID</h3><dl><dt>Grudge ID</dt><dd class="mono">' + esc(a.uid) + "</dd><dt>Studio rewards</dt><dd>" + n(a.dropsTotal) + " / " + n(a.dropsCap) + "</dd><dt>Games played</dt><dd>" + stamps + "</dd>" + (packs ? "<dt>Prizes</dt><dd>" + packs + "</dd>" : "") + "</dl></section></div>" +

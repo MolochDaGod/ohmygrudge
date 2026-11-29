@@ -23,6 +23,7 @@ function verifyHs256(token, secret, now) {
   if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
   const c = JSON.parse(b64(p).toString());
   if (c.exp != null && !(Number(c.exp) * 1000 > now)) return null;
+  if (c.nbf != null && !(Number(c.nbf) * 1000 <= now + 30_000)) return null; // not valid yet (30 s clock skew allowed)
   return c;
 }
 const identityOf = (c) => {
@@ -60,6 +61,7 @@ export class Auth {
       let r;
       try { r = await this.fetch(this.introspect, { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } }); }
       catch { throw new HubError(503, "id_down", "Grudge ID can't be reached right now"); }
+      if (!r.ok && r.status !== 401 && r.status !== 403) throw new HubError(503, "id_down", "Grudge ID can't check sign-ins right now");
       if (r.ok) {
         const body = await r.json().catch(() => null), id = identityOf(body?.user ?? body);
         if (id) {

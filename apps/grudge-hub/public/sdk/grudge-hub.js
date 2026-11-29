@@ -12,7 +12,7 @@
 
   function takeTokenFromUrl() {
     var url = new URL(location.href), hash = new URLSearchParams(url.hash.replace(/^#/, ""));
-    var t = hash.get("sso_token") || hash.get("grudge_token") || hash.get("token") || url.searchParams.get("sso_token") || url.searchParams.get("grudge_token");
+    var t = hash.get("sso_token") || hash.get("grudge_token") || hash.get("token") || url.searchParams.get("sso_token") || url.searchParams.get("grudge_token") || url.searchParams.get("token");
     if (!t) return;
     try { localStorage.setItem(TOKEN, t); } catch (e) {}
     ["sso_token", "grudge_token", "token", "grudge_id", "grudgeId", "username"].forEach(function (k) { url.searchParams.delete(k); hash.delete(k); });
@@ -40,7 +40,7 @@
       body: body ? JSON.stringify(body) : undefined,
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
-        if (r.status === 401) { try { localStorage.removeItem(TOKEN); } catch (e) {} self.account = null; }
+        if (r.status === 401 && j.error === "unauthorized") { try { localStorage.removeItem(TOKEN); } catch (e) {} self.account = null; }
         if (!r.ok) throw HubError(r.status, j);
         return j;
       });
@@ -64,9 +64,9 @@
     var s = this;
     return this.call("POST", "/v1/me/spend", { game: this.game, n: n, why: why, idem: idem }).then(function (j) { if (s.account) s.account.gold = j.gold; return j; });
   };
-  Client.prototype.stake = function (contract, n) {
+  Client.prototype.stake = function (contract, n, idem) {
     var s = this;
-    return this.call("POST", "/v1/me/stake", { game: this.game, contract: contract, n: n }).then(function (j) { if (s.account) s.account.gold = j.gold; return j; });
+    return this.call("POST", "/v1/me/stake", { game: this.game, contract: contract, n: n, idem: idem }).then(function (j) { if (s.account) s.account.gold = j.gold; return j; });
   };
   Client.prototype.ledger = function () { return this.call("GET", "/v1/me/ledger").then(function (j) { return j.ledger; }); };
   Client.prototype.games = function () { return this.call("GET", "/v1/games").then(function (j) { return j.games; }); };

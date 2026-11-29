@@ -8,7 +8,7 @@ export class HubError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
 const bad = (code, msg) => new HubError(400, code, msg);
-const int = (v) => (Number.isFinite(Number(v)) ? Math.floor(Number(v)) : NaN);
+const int = (v) => (Number.isInteger(Number(v)) && v !== "" && v !== null ? Number(v) : NaN); // whole numbers only: 12.9 is refused, never rounded
 const amount = (v, max, what = "n") => {
   const n = int(v);
   if (!(n > 0)) throw bad("bad_amount", `${what} must be a whole number above 0`);
@@ -114,18 +114,20 @@ export class Hub {
     }));
   }
   // Putting your own gold into a game's contract (a bet). Only the player can stake; the game settles.
-  escrow(ident, { game, contract, n }) {
-    const g = knownGame(game), amt = amount(n, CONTRACT.maxStake), cid = idemKey(contract);
+  // Lock order everywhere: contract, then accounts (sorted by uid), then game. One order means no deadlock in Postgres.
+  escrow(ident, { game, contract, n, idem }) {
+    const g = knownGame(game), amt = amount(n, CONTRACT.maxStake), cid = idemKey(contract), key = idemKey(idem);
     if (!cid) throw bad("bad_contract", "contract id is required");
-    return this.store.tx(async (t) => {
-      const a = await this.loadAccount(t, ident.uid), k = `${g.id}:${cid}`;
+    return this.store.tx((t) => this.once(t, `stake:${ident.uid}:${g.id}:${cid}`, key, async () => {
+      const k = `${g.id}:${cid}`;
       const c = (await t.get("contract", k)) || { id: cid, game: g.id, stakes: {}, pot: 0, state: "open", at: this.now() };
+      const a = await this.loadAccount(t, ident.uid);
       if (c.state !== "open") throw new HubError(409, "closed", `that contract is ${c.state}`);
       await this.gold(t, a, -amt, `stake · ${cid}`, g.id, `contract:${cid}`);
       c.stakes[a.uid] = (c.stakes[a.uid] || 0) + amt; c.pot += amt;
       await t.put("account", a.uid, a); await t.put("contract", k, c);
       return { gold: a.gold, contract: c };
-    });
+    }));
   }
 
   // ---- a game server's calls (its game key) ----
@@ -169,7 +171,7 @@ export class Hub {
       if (list.some(([u, v]) => !(v >= 0) || c.stakes[u] == null)) throw bad("bad_payout", "every payout must be 0 or more, to a player who staked");
       const out = list.reduce((x, [, v]) => x + v, 0);
       if (out > c.pot - fee) throw bad("over_pot", `payouts ${out} are more than the pot ${c.pot} less fee ${fee}`);
-      for (const [u, v] of list) if (v > 0) { const a = await this.loadAccount(t, u); await this.gold(t, a, v, `contract won · ${cid}`, g.id, `contract:${cid}`); await t.put("account", u, a); }
+      for (const [u, v] of list.sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) if (v > 0) { const a = await this.loadAccount(t, u); await this.gold(t, a, v, `contract won · ${cid}`, g.id, `contract:${cid}`); await t.put("account", u, a); }
       const gd = (await t.get("game", g.id)) || freshGame(g.id), rest = c.pot - out;
       gd.treasury += rest; gd.received += rest;
       if (rest) await t.ledger({ uid: null, game: g.id, delta: rest, gold: null, why: `contract ${cid} house share`, ref: `contract:${cid}`, at: this.now() });
@@ -184,7 +186,7 @@ export class Hub {
       const k = `${g.id}:${cid}`, c = await t.get("contract", k);
       if (!c) throw new HubError(404, "no_contract", "no such contract");
       if (c.state !== "open") throw new HubError(409, "closed", `that contract is ${c.state}`);
-      for (const [u, v] of Object.entries(c.stakes)) { const a = await this.loadAccount(t, u); await this.gold(t, a, v, `stake returned · ${cid}`, g.id, `contract:${cid}`); await t.put("account", u, a); }
+      for (const [u, v] of Object.entries(c.stakes).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) { const a = await this.loadAccount(t, u); await this.gold(t, a, v, `stake returned · ${cid}`, g.id, `contract:${cid}`); await t.put("account", u, a); }
       Object.assign(c, { state: "cancelled", settledAt: this.now() });
       await t.put("contract", k, c);
       return { contract: c };

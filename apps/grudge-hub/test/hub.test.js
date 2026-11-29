@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import http from "node:http";
 import { createHub } from "../server/app.js";
 import { MemoryStore } from "../server/store.js";
 
@@ -66,6 +67,7 @@ test("spending can't go below zero and refills the game's treasury", async () =>
   const g = (await h.call("GET", "/v1/games")).games.find((x) => x.id === "spawn-poker");
   assert.equal(g.treasury, 90);
   assert.equal((await h.call("POST", "/v1/me/spend", P("bo"), { game: "spawn-poker", n: -5 })).error, "bad_amount");
+  assert.equal((await h.call("POST", "/v1/me/spend", P("bo"), { game: "spawn-poker", n: 1.5 })).error, "bad_amount", "fractions are refused, not rounded");
   await h.close();
 });
 
@@ -93,7 +95,8 @@ test("a contract takes stakes only from the players and pays out no more than th
   await h.call("POST", "/v1/admin/games/spawn-poker/fund", A, { n: 1000 });
   for (const u of ["fi", "gu"]) { await h.call("POST", "/v1/me/visit", P(u), { game: "spawn-poker" }); await h.call("POST", "/v1/games/spawn-poker/earn", pk, { uid: `dev-${u}`, n: 100 }); }
   await h.call("POST", "/v1/me/stake", P("fi"), { game: "spawn-poker", contract: "table-7", n: 40 });
-  await h.call("POST", "/v1/me/stake", P("gu"), { game: "spawn-poker", contract: "table-7", n: 40 });
+  await h.call("POST", "/v1/me/stake", P("gu"), { game: "spawn-poker", contract: "table-7", n: 40, idem: "gu-7" });
+  assert.equal((await h.call("POST", "/v1/me/stake", P("gu"), { game: "spawn-poker", contract: "table-7", n: 40, idem: "gu-7" })).replay, true, "a retried stake is taken once");
   assert.equal((await h.call("POST", "/v1/games/spawn-poker/settle", pk, { contract: "table-7", payouts: { "dev-fi": 81 } })).error, "over_pot");
   assert.equal((await h.call("POST", "/v1/games/spawn-poker/settle", pk, { contract: "table-7", payouts: { "dev-zed": 1 } })).error, "bad_payout");
   const s = await h.call("POST", "/v1/games/spawn-poker/settle", pk, { contract: "table-7", payouts: { "dev-fi": 80 } });
@@ -139,6 +142,8 @@ test("an HS256 Grudge ID token signs a player in; a forged one does not", async 
   assert.equal((await h.call("GET", "/v1/me", `Bearer ${head}.${body}.${sig("jwt-secret")}`)).account.name, "Racalvin");
   assert.equal((await h.call("GET", "/v1/me", `Bearer ${head}.${body}.${sig("wrong")}`)).status, 401);
   assert.equal((await h.call("GET", "/v1/me", P("ann"))).status, 401, "dev tokens off");
+  const later = enc({ grudgeId: "GRD-1", exp: 9e9, nbf: 9e9 }), ls = createHmac("sha256", "jwt-secret").update(`${head}.${later}`).digest("base64url");
+  assert.equal((await h.call("GET", "/v1/me", `Bearer ${head}.${later}.${ls}`)).status, 401, "not valid before nbf");
   for (const exp of [0, 1, "soon"]) {
     const old = enc({ grudgeId: "GRD-1", exp }), s = createHmac("sha256", "jwt-secret").update(`${head}.${old}`).digest("base64url");
     assert.equal((await h.call("GET", "/v1/me", `Bearer ${head}.${old}.${s}`)).status, 401, `exp ${exp} is not valid`);
@@ -153,9 +158,30 @@ test("the page and SDK are served, and paths can't climb out of public/", async 
   assert.match(await page.text(), /Grudge Hub/);
   const sdk = await fetch(h.base + "/sdk/grudge-hub.js");
   assert.equal(sdk.headers.get("access-control-allow-origin"), "*");
-  assert.equal((await fetch(h.base + "/%2e%2e/server/auth.js")).status, 404);
+  const raw = (path) => new Promise((ok) => http.get(h.base + "/", { path }, (r) => { r.resume(); ok(r.statusCode); }));
+  assert.equal(await raw("/../server/auth.js"), 404, "a literal .. never reaches outside public/");
   assert.equal((await fetch(h.base + "/..%2fpackage.json")).status, 404);
   assert.equal((await fetch(h.base + "/%E0%A4%A")).status, 400, "a malformed escape is refused, not fatal");
   assert.equal((await fetch(h.base + "/v1/health")).status, 200, "and the server is still up");
   await h.close();
+});
+
+test("a Grudge ID outage is a 503, not a sign-out", async () => {
+  const store = new MemoryStore();
+  const app = createHub({ store, env: { GRUDGE_ID_INTROSPECT_URL: "https://id.example/me" }, fetch: async () => new Response("busy", { status: 503 }) });
+  const srv = app.server().listen(0); await new Promise((r) => srv.once("listening", r));
+  const r = await fetch(`http://127.0.0.1:${srv.address().port}/v1/me`, { headers: { Authorization: "Bearer abc.def.ghi" } });
+  assert.equal(r.status, 503);
+  await new Promise((r) => srv.close(r));
+});
+
+test("a file store that fails to write applies nothing", async () => {
+  const { FileStore } = await import("../server/store.js");
+  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const s = new FileStore(join(mkdtempSync(join(tmpdir(), "hub-")), "hub.json"));
+  await s.tx(async (t) => { await t.put("account", "a", { gold: 10 }); });
+  s.saved = () => { throw new Error("ENOSPC"); };
+  await assert.rejects(s.tx(async (t) => { await t.put("account", "a", { gold: 0 }); await t.ledger({ uid: "a", delta: -10, at: 1 }); }), /ENOSPC/);
+  assert.equal((await s.read("account", "a")).gold, 10);
+  assert.equal(s.rows.length, 0);
 });
