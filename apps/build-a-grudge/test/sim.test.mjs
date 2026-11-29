@@ -131,3 +131,15 @@ test("a person or building whose model failed is taken out of the world", () => 
   assert.equal(sim.state().hp, 100, "the dropped raider never hit");
   sim.destroy();
 });
+
+test("a crowded world leaves people out rather than stacking them in one spot", () => {
+  // a small island with little dry land: before, 13 of these 18 raiders all started at (20, 20)
+  const S = clean({ biome: "island", hero: "human", seed: 2, size: 80, hills: 0.2, water: 1, scatter: { trees: 60, rocks: 40, bushes: 0, crates: 0 },
+    places: [{ kind: "tavern", x: 0, z: 10 }],
+    folk: [{ race: "orc", count: 6, mood: "hostile" }, { race: "elf", count: 6, mood: "hostile" }, { race: "dwarf", count: 6, mood: "hostile" }] });
+  const L = layoutWorld(S);
+  assert.ok(L.folk.length > 0 && L.folk.length < 18, `placed ${L.folk.length}`);
+  for (let i = 0; i < L.folk.length; i++) for (let j = i + 1; j < L.folk.length; j++)
+    assert.ok(Math.hypot(L.folk[i].x - L.folk[j].x, L.folk[i].z - L.folk[j].z) > 1, `folk ${i} and ${j} overlap`);
+  for (const f of L.folk) assert.ok(L.terrain.heightAt(f.x, f.z) > L.terrain.waterY, "everyone starts on dry land");
+});
