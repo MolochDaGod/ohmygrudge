@@ -7,6 +7,7 @@
 // The method follows the game-generalist skill (codepawl/creator-generalist, MIT): promise first,
 // a playable greybox before polish, and bots that prove it runs, ends and restarts. Fun is the player's call.
 import { STARTERS } from "../engine/starters.js";
+import { WORLD_PROMPT, readSpec, fromIdea } from "./worldspec.js";
 
 const WRITERS = [
   ["https://build-agent.grudge-studio.com/chat", (b) => b],                    // catsot: ALE's own waterfall
@@ -68,7 +69,7 @@ async function ask(url, shape, messages) {
   return { text: String(c?.message?.content || data.response || data.text || ""), cut: c?.finish_reason === "length" };
 }
 
-async function write(messages) {
+async function write(messages, reader = read) {
   let last;
   for (const [url, shape] of WRITERS) {
     try {
@@ -78,7 +79,7 @@ async function write(messages) {
         if (!r.text) break;
         text += r.text.replace(/^\s*```(?:js|javascript)?\s*\n/i, "");
       }
-      const made = read(text);
+      const made = reader(text);
       if (made) return made;
       last = new Error("no game in the reply");
     } catch (e) { last = e; }
@@ -126,11 +127,23 @@ export async function makeGame(idea, { onStep, playtest }) {
   return { ...made, report, passed: !why, why };
 }
 
+// A 3D world: ALE writes the world spec (data), built from Grudge models by world.js. A spec is a few hundred
+// characters, so it fits every writer's length limit; no answer at all still makes a world from the sentence.
+export async function makeWorld(idea, { onStep } = {}) {
+  onStep?.("promise", "ALE is laying out your world…");
+  const seed = 1 + Math.floor(Math.random() * 2147483000);
+  let spec = await write([{ role: "system", content: WORLD_PROMPT }, { role: "user", content: `Make this world: ${idea}\nUse seed ${seed}.` }], readSpec).catch(() => null);
+  const byAle = !!spec;
+  if (!spec) spec = fromIdea(idea, seed);
+  if (!spec.places.length) spec = { ...spec, places: fromIdea(idea, spec.seed).places };
+  return { title: spec.title, promise: spec.promise, say: spec.say, spec, byAle };
+}
+
 // Made games stay in this browser: newest first, at most KEEP.
 export function madeGames() { try { return JSON.parse(localStorage.getItem(MADE) || "[]"); } catch { return []; } }
 export function keepGame(g) {
   const id = "made-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const row = { id, title: g.title, description: g.promise || g.say || "", promise: g.promise, code: g.code, passed: g.passed, at: Date.now(), made: true };
+  const row = { id, title: g.title, description: g.promise || g.say || "", promise: g.promise, code: g.code, spec: g.spec, kind: g.spec ? "world" : "game", passed: g.passed, at: Date.now(), made: true };
   const all = [row, ...madeGames()].slice(0, KEEP);
   try { localStorage.setItem(MADE, JSON.stringify(all)); } catch { all.length = Math.max(1, all.length - 4); localStorage.setItem(MADE, JSON.stringify(all)); }
   return row;
