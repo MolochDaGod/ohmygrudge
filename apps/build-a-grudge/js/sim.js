@@ -58,6 +58,23 @@ function rotate(q, v) { // v' = q v q*
 const PHI = (1 + Math.sqrt(5)) / 2, IP = 1 / PHI;
 const DODECA = [[1, 1, 1], [1, 1, -1], [1, -1, 1], [1, -1, -1], [-1, 1, 1], [-1, 1, -1], [-1, -1, 1], [-1, -1, -1], [0, IP, PHI], [0, IP, -PHI], [0, -IP, PHI], [0, -IP, -PHI], [IP, PHI, 0], [IP, -PHI, 0], [-IP, PHI, 0], [-IP, -PHI, 0], [PHI, 0, IP], [PHI, 0, -IP], [-PHI, 0, IP], [-PHI, 0, -IP]].map((v) => v.map((c) => c / Math.sqrt(3)));
 
+// A place's real footprint in world space, and how far a point is from it (negative inside), so nothing is laid
+// out inside a building: its clearing circle is only a rough guess at its shape.
+function footprint(p) {
+  const c = Math.cos(p.a), s = Math.sin(p.a);
+  return PLACES[p.kind].hull.map(([x, z]) => [p.x + x * c + z * s, p.z - x * s + z * c]); // the same turn Three.js gives rotation.y
+}
+function edgeDistance(poly, x, z) {
+  let inside = false, best = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ax, az] = poly[j], [bx, bz] = poly[i];
+    if ((bz > z) !== (az > z) && x < ((ax - bx) * (z - bz)) / (az - bz) + bx) inside = !inside;
+    const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    best = Math.min(best, Math.hypot(x - (ax + t * dx), z - (az + t * dz)));
+  }
+  return inside ? -best : best;
+}
+
 // ---- terrain ----
 export function makeTerrain(S) {
   const noise = noise2(S.seed), R = S.size / 2;
@@ -108,7 +125,8 @@ export function layoutWorld(S) {
 
   // places stand on their pads
   const places = S.places.filter((p) => PLACES[p.kind]).map((p) => ({ ...p, y: heightAt(p.x, p.z), a: (p.turn || 0) * Math.PI / 180 }));
-  const withPlaces = [...solids, ...places.map((p) => ({ x: p.x, z: p.z, r: PLACES[p.kind].r * 0.8 }))];
+  const feet = places.map(footprint);
+  const withPlaces = solids, offPlaces = (x, z, r) => feet.every((f) => edgeDistance(f, x, z) > r + 0.4);
 
   // folk: each has its own generators (outfit, spawn, wander), so load order and model details never move anyone
   const folk = [];
@@ -117,8 +135,8 @@ export function layoutWorld(S) {
       const id = S.seed * 31 + i * 97 + f.race.length + gi * 7919, g = rng(id + 1);
       const home = places.length && f.mood !== "hostile" ? places[Math.floor(g() * places.length)] : null;
       let s = null;
-      if (home) for (let k = 0; k < 12 && !s; k++) { const x = home.x + (g() - 0.5) * 16, z = home.z + (g() - 0.5) * 16; if (free(x, z, 0.5) || (Math.hypot(x, z) < R * 0.9 && heightAt(x, z) > waterY && clearOf(x, z, 1, withPlaces))) s = { x, z }; }
-      s ||= (() => { for (let k = 0; k < 30; k++) { const x = (g() * 2 - 1) * R * 0.9, z = (g() * 2 - 1) * R * 0.9; if (free(x, z, 1) && clearOf(x, z, 1, withPlaces)) return { x, z }; } return { x: 20, z: 20 }; })();
+      if (home) for (let k = 0; k < 12 && !s; k++) { const x = home.x + (g() - 0.5) * 16, z = home.z + (g() - 0.5) * 16; if (Math.hypot(x, z) < R * 0.9 && heightAt(x, z) > waterY && clearOf(x, z, 1, withPlaces) && offPlaces(x, z, 0.5)) s = { x, z }; }
+      s ||= (() => { for (let k = 0; k < 30; k++) { const x = (g() * 2 - 1) * R * 0.9, z = (g() * 2 - 1) * R * 0.9; if (free(x, z, 1) && clearOf(x, z, 1, withPlaces) && offPlaces(x, z, 1)) return { x, z }; } return { x: 20, z: 20 }; })();
       folk.push({ race: f.race, mood: f.mood, armed: f.mood !== "wander", outfit: id, home: s, x: s.x, z: s.z });
     }
   });
@@ -128,7 +146,7 @@ export function layoutWorld(S) {
   for (let i = 0, tries = 0; crates.length < n && tries < n * 20; tries++) {
     const p = places.length ? places[i++ % places.length] : null;
     const x = p ? p.x + (cg() - 0.5) * (PLACES[p.kind].r * 2 + 8) : (cg() * 2 - 1) * R * 0.6, z = p ? p.z + (cg() - 0.5) * (PLACES[p.kind].r * 2 + 8) : (cg() * 2 - 1) * R * 0.6;
-    if (Math.hypot(x, z) < 4 || Math.hypot(x, z) > R * 0.88 || heightAt(x, z) < waterY + 0.3 || !clearOf(x, z, 0.8, withPlaces) || !clearOf(x, z, 0.5, crates.map((c) => ({ ...c, r: 0.7 })))) continue;
+    if (Math.hypot(x, z) < 4 || Math.hypot(x, z) > R * 0.88 || heightAt(x, z) < waterY + 0.3 || !clearOf(x, z, 0.8, withPlaces) || !offPlaces(x, z, 0.8) || !clearOf(x, z, 0.5, crates.map((c) => ({ ...c, r: 0.7 })))) continue;
     crates.push({ x, z, y: heightAt(x, z) + 0.46, a: cg() * 6.28, k: 0.75 + cg() * 0.35 });
   }
 
@@ -147,11 +165,12 @@ export function createSim(RAPIER, S, opts = {}) {
   world.createCollider(R9.ColliderDesc.heightfield(N, N, heights, { x: S.size, y: 1, z: S.size }).setFriction(0.8));
 
   // buildings: their measured footprints, extruded from below the pad to two-thirds of their height
+  const placeCols = [];
   for (const p of L.places) {
     const d = PLACES[p.kind], top = Math.min(d.h * 0.66, 6), pts = [];
     for (const [x, z] of d.hull) pts.push(x, -1, z, x, top, z);
     const c = R9.ColliderDesc.convexHull(new Float32Array(pts));
-    if (c) world.createCollider(c.setTranslation(p.x, p.y, p.z).setRotation(quatY(p.a)));
+    placeCols.push(c ? world.createCollider(c.setTranslation(p.x, p.y, p.z).setRotation(quatY(p.a))) : null);
   }
   // tree trunks and rocks (rocks are the drawn dodecahedron, scaled and turned the same way)
   for (const t of L.trees) {
@@ -219,6 +238,7 @@ export function createSim(RAPIER, S, opts = {}) {
     } else move(hero, 0, 0, false);
     const h = hero.now;
     for (const a of folk) {
+      if (a.gone) continue;
       const toHero = Math.hypot(h.x - a.now.x, h.z - a.now.z);
       let tx = null, tz = null, sp = 1.6;
       if (a.mood === "hostile" && toHero < sight && !over) { tx = h.x; tz = h.z; sp = 3.6; if (toHero < 1.4 && t - a.hitAt > 0.8) { a.hitAt = t; hp -= 12; events.push({ type: "hit", hp }); } }
@@ -229,7 +249,7 @@ export function createSim(RAPIER, S, opts = {}) {
       move(a, dx, dz, false);
     }
     world.step();
-    for (const a of [hero, ...folk]) { a.prev = a.now; const p = a.b.translation(); a.now = { x: p.x, y: p.y - FEET, z: p.z, yaw: a.yaw }; }
+    for (const a of [hero, ...folk]) { if (a.gone) continue; a.prev = a.now; const p = a.b.translation(); a.now = { x: p.x, y: p.y - FEET, z: p.z, yaw: a.yaw }; }
     if (!over) {
       for (const it of items) if (!it.taken && world.intersectionPair(hero.c, it.col)) { it.taken = true; got++; events.push({ type: "collect", got }); }
       if (L.goal.type === "collect" && got >= items.length) end(true);
@@ -250,6 +270,9 @@ export function createSim(RAPIER, S, opts = {}) {
     },
     step,
     events: () => events.splice(0),
+    /** Takes out what the player can't see: a person or a building whose model failed to load. */
+    dropFolk(i) { const a = folk[i]; if (a && !a.gone) { a.gone = true; world.removeRigidBody(a.b); } },
+    dropPlace(i) { const c = placeCols[i]; if (c) { world.removeCollider(c, false); placeCols[i] = null; } },
     hero, folk, items, beacon,
     crates: () => crates.map((c) => ({ p: c.body.translation(), q: c.body.rotation(), k: c.k })),
     state: () => ({ t, hp, got, total: items.length, left, over, goal: L.goal.type }),

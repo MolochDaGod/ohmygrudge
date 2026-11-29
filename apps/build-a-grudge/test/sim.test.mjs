@@ -90,3 +90,23 @@ test("worlds saved before crates existed get none", () => {
   const s = fromIdea("a camp", 3); delete s.scatter.crates;
   assert.equal(layoutWorld(s).crates.length, 0);
 });
+
+test("nobody and no crate starts inside a building", () => {
+  const ideas = ["a dwarf village, collect crystals", "an orc town under siege, survive", "a pirate island fort", "a busy elven city market", "a frozen hamlet with a tavern"];
+  let checked = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const L = layoutWorld(fromIdea(ideas[seed % ideas.length], seed * 7919));
+    const feet = L.places.map((p) => PLACES[p.kind].hull.map(([x, z]) => [p.x + x * Math.cos(p.a) + z * Math.sin(p.a), p.z - x * Math.sin(p.a) + z * Math.cos(p.a)]));
+    for (const f of [...L.folk, ...L.crates]) { checked++; for (const poly of feet) assert.ok(!inside(poly, f.x, f.z), `seed ${seed}: something starts inside a building at ${f.x.toFixed(1)}, ${f.z.toFixed(1)}`); }
+  }
+  assert.ok(checked > 500);
+});
+
+test("a person or building whose model failed is taken out of the world", () => {
+  const sim = createSim(RAPIER, flat({ places: [{ kind: "tavern", x: 0, z: -14 }], folk: [{ race: "orc", count: 1, mood: "hostile" }], goal: { type: "survive", time: 100 } }));
+  sim.dropFolk(0); sim.dropPlace(0);
+  run(sim, 8, () => ({ x: -sim.hero.now.x, z: -14 - sim.hero.now.z }));
+  assert.ok(Math.hypot(sim.hero.now.x, sim.hero.now.z + 14) < 1.5, "walked through where the tavern was");
+  assert.equal(sim.state().hp, 100, "the dropped raider never hit");
+  sim.destroy();
+});

@@ -184,14 +184,15 @@ export async function createWorld(container, spec, hooks = {}) {
 
   // places, bushes, folk and the hero: Grudge models from the CDN, in parallel
   const loads = [];
-  for (const p of L.places) {
+  L.places.forEach((p, i) => {
     const def = PLACES[p.kind];
     loads.push(get(def.url).then((src) => {
-      if (!src) return; report.models++;
+      if (!src) return sim.dropPlace(i); // no invisible walls
+      report.models++;
       const o = fitHeight(src.clone(true), def.h); paintUntextured(o, p.kind.startsWith("tower") || p.kind === "fountain" ? PAINT.stone : PAINT.orc, def.h); shadows(o);
       o.position.set(p.x, p.y, p.z); o.rotation.y = p.a; scene.add(o);
     }));
-  }
+  });
   if (S.scatter.bushes) loads.push(get(BUSH).then((src) => {
     if (!src) return; report.models++;
     const base = fitHeight(src.clone(true), 1.1), br = rng(S.seed + 3);
@@ -211,7 +212,7 @@ export async function createWorld(container, spec, hooks = {}) {
   };
   const heroP = makeActor(S.hero, true, rng(S.seed + 7));
   const looks = new Array(sim.folk.length).fill(null);
-  sim.folk.forEach((f, i) => loads.push(makeActor(f.race, f.armed, rng(f.outfit)).then((a) => { looks[i] = a; })));
+  sim.folk.forEach((f, i) => loads.push(makeActor(f.race, f.armed, rng(f.outfit)).then((a) => { looks[i] = a; if (!a) sim.dropFolk(i); }))); // no invisible raiders
 
   // the goal's things
   const G = L.goal, itemMs = [];
