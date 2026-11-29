@@ -6,6 +6,7 @@ import * as THREE from "../vendor/three/three.module.min.js";
 import { clone as cloneSkinned } from "../vendor/three/SkeletonUtils.js";
 import { PLACES, RACES, TREE_OF, rng, createSim } from "./sim.js";
 import { loadModel, loadClip, loadTracker } from "./assets.js";
+import { Gait } from "./gait.js";
 export { PLACES, RACES };
 
 const raceUrl = (r) => `/asset-packs/toon-rts-characters/glb/characters/${RACES[r] || "human"}.glb`;
@@ -100,32 +101,6 @@ function swing(rig, phase, amt) {
 // damped gait value that cross-blends idle, walk and run by speed, so starts and stops ramp instead of snapping;
 // the jump clip takes over while airborne. If the clips can't load, the limbs are swung by hand as before.
 export const CLIPS = { idle: "locomotion/idle", walk: "uploads/locomotion/walking", run: "uploads/combat/rifle_run", jump: "locomotion/jump" };
-const WALK_SPEED = 5, RUN_SPEED = 9;
-class Gait {
-  constructor(model, clips) {
-    this.mixer = new THREE.AnimationMixer(model);
-    const act = (c, loop = true) => { const a = this.mixer.clipAction(c); a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity); a.clampWhenFinished = !loop; a.enabled = true; a.setEffectiveWeight(0); a.play(); return a; };
-    // the only baked forward run holds a rifle, so it lends its legs and body and the walk lends its swinging arms
-    const ARM = /(Clavicle|UpperArm|Forearm|Hand)\.quaternion$/, part = (c, keep, name) => new THREE.AnimationClip(name, c.duration, c.tracks.filter((t) => keep(ARM.test(t.name))));
-    this.idle = act(clips.idle); this.walk = act(clips.walk); this.jump = act(clips.jump, false);
-    this.run = act(part(clips.run, (arm) => !arm, "run-body")); this.runArms = act(part(clips.walk, (arm) => arm, "run-arms"));
-    this.runArms.timeScale = clips.walk.duration / clips.run.duration; // one arm swing per stride
-    this.idle.setEffectiveWeight(1); this.g = 0; this.air = 0; this.mixer.update(Math.random() * 2); // folk don't step in unison
-  }
-  update(dt, speed, grounded) {
-    const k = Math.min(1, dt * 9);
-    this.g += (Math.min(1, speed / RUN_SPEED) - this.g) * k; // 0 idle, ~0.55 walk, 1 run
-    const wasAir = this.air > 0.5;
-    this.air += ((grounded ? 0 : 1) - this.air) * Math.min(1, dt * 12);
-    if (!grounded && !wasAir && this.air > 0.5) { this.jump.reset(); this.jump.time = 0.35; this.jump.play(); } // skip the crouch: the body is already up
-    const g = this.g, w = WALK_SPEED / RUN_SPEED;
-    const idle = g < w ? 1 - g / w : 0, walk = g < w ? g / w : 1 - (g - w) / (1 - w), run = g < w ? 0 : (g - w) / (1 - w), land = 1 - this.air;
-    this.idle.setEffectiveWeight(idle * land); this.walk.setEffectiveWeight(walk * land); this.run.setEffectiveWeight(run * land); this.runArms.setEffectiveWeight(run * land); this.jump.setEffectiveWeight(this.air);
-    this.walk.timeScale = Math.min(1.5, Math.max(0.6, speed / WALK_SPEED));
-    this.mixer.update(dt);
-  }
-}
-
 // Rapier is 4 MB with its WebAssembly inlined, so it loads only when a 3D world opens, once per page.
 let physics = null;
 const loadPhysics = () => (physics ||= import("../vendor/rapier/rapier.mjs").then(async (m) => { await m.default.init({}); return m.default; })
