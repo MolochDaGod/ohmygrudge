@@ -43,7 +43,7 @@
   }
   function lineFromStack(err) {
     var s = (err && err.stack) || '';
-    var re = /:(\d+):(\d+)\)?\s*$/gm, m;
+    var m;
     var lines = s.split('\n');
     for (var i = 0; i < lines.length; i++) {
       m = /:(\d+):(\d+)\)?\s*$/.exec(lines[i]);
@@ -55,7 +55,7 @@
     if (errored) return;
     errored = true;
     running = false;
-    try { parent.postMessage({ type: 'grudge:error', message: String(msg), line: line || null }, '*'); } catch (_) {}
+    try { parent.postMessage({ type: 'grudge:error', message: String(msg), line: line || null }, '*'); } catch {}
     try {
       if (!ctx) return;
       ctx.setTransform(k, 0, 0, k, 0, 0);
@@ -64,7 +64,7 @@
       ctx.fillText('The game crashed', W / 2, H / 2 - 20);
       ctx.fillStyle = '#ddd'; ctx.font = '14px ui-monospace,monospace';
       ctx.fillText(String(msg).slice(0, 90) + (line ? '  (line ' + line + ')' : ''), W / 2, H / 2 + 12);
-    } catch (_) {}
+    } catch {}
   }
   window.addEventListener('error', function (ev) {
     report(ev.message || 'Script error', relLine(ev.lineno) || lineFromStack(ev.error));
@@ -137,7 +137,7 @@
       running = true;
       last = performance.now();
       requestAnimationFrame(loop);
-      try { parent.postMessage({ type: 'grudge:ready' }, '*'); } catch (_) {}
+      try { parent.postMessage({ type: 'grudge:ready' }, '*'); } catch {}
     }
   };
   G.restart = function (data) { if (sceneName) G.go(sceneName, data); };
@@ -432,7 +432,7 @@
     window.addEventListener('blur', function () { down.forEach(function (n) { released.add(n); }); down.clear(); });
     canvas.addEventListener('pointerdown', function (e) {
       toGame(e.clientX, e.clientY); G.mouse.down = true; G.mouse.clicked = true; press('mouse'); ac();
-      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
       canvas.focus();
     });
     canvas.addEventListener('pointermove', function (e) { toGame(e.clientX, e.clientY); });
@@ -458,7 +458,7 @@
       var b = document.createElement('div');
       b.textContent = label;
       b.style.cssText = 'position:absolute;width:56px;height:56px;border-radius:50%;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.25);color:rgba(255,255,255,0.8);font:600 18px system-ui;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;' + css;
-      b.addEventListener('pointerdown', function (e) { e.preventDefault(); press(keyName); ac(); b.style.background = 'rgba(255,255,255,0.3)'; try { b.setPointerCapture(e.pointerId); } catch (_) {} });
+      b.addEventListener('pointerdown', function (e) { e.preventDefault(); press(keyName); ac(); b.style.background = 'rgba(255,255,255,0.3)'; try { b.setPointerCapture(e.pointerId); } catch {} });
       var up = function () { release(keyName); b.style.background = 'rgba(255,255,255,0.12)'; };
       b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
       wrap.appendChild(b);
@@ -475,7 +475,7 @@
   /* ---------------- audio ---------------- */
   var actx = null;
   function ac() {
-    if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { actx = null; } }
+    if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch { actx = null; } }
     if (actx && actx.state === 'suspended') actx.resume();
     return actx;
   }
@@ -533,14 +533,14 @@
   var seeded = (window.__GF_SAVES && typeof window.__GF_SAVES === 'object') ? window.__GF_SAVES : null;
   G.save = function (key, v) {
     var kk = 'grudge:' + key; memStore[kk] = v;
-    try { localStorage.setItem(kk, JSON.stringify(v)); } catch (_) {}
-    if (seeded) { seeded[key] = v; try { parent.postMessage({ type: 'grudge:save', key: String(key), value: v }, '*'); } catch (_) {} }
+    try { localStorage.setItem(kk, JSON.stringify(v)); } catch {}
+    if (seeded) { seeded[key] = v; try { parent.postMessage({ type: 'grudge:save', key: String(key), value: v }, '*'); } catch {} }
   };
   G.load = function (key, def) {
     var kk = 'grudge:' + key;
     if (memStore[kk] !== undefined) return memStore[kk];
     if (seeded && Object.prototype.hasOwnProperty.call(seeded, key)) return seeded[key];
-    try { var s = localStorage.getItem(kk); if (s != null) return JSON.parse(s); } catch (_) {}
+    try { var s = localStorage.getItem(kk); if (s != null) return JSON.parse(s); } catch {}
     return memStore[kk] !== undefined ? memStore[kk] : def;
   };
 
@@ -632,9 +632,9 @@
         var s = Math.min(384 / canvas.width, 216 / canvas.height), dw = canvas.width * s, dh = canvas.height * s;
         x.drawImage(canvas, (384 - dw) / 2, (216 - dh) / 2, dw, dh);
         parent.postMessage({ type: 'grudge:snapshot', id: d.id, data: c.toDataURL('image/jpeg', 0.62) }, '*');
-      } catch (e) { parent.postMessage({ type: 'grudge:snapshot', id: d.id, data: null }, '*'); }
+      } catch { parent.postMessage({ type: 'grudge:snapshot', id: d.id, data: null }, '*'); }
     } else if (d.type === 'grudge:mute') { G.muted = !!d.value; }
     else if (d.type === 'grudge:pause') { G.paused = !!d.value; }
-    else if (d.type === 'grudge:focus') { try { canvas && canvas.focus(); } catch (_) {} }
+    else if (d.type === 'grudge:focus') { try { if (canvas) canvas.focus(); } catch {} }
   });
 })();
