@@ -12,9 +12,10 @@ Player bags are not stored here.
 
 Make defaults to a **3D world**. ALE writes a small world spec (biome, sky, terrain, places, folk, crates, goal; see `js/worldspec.js`). `js/sim.js` lays it out and runs its physics and rules, and `js/world.js` draws it with Three.js from Grudge Studio's own models on `assets.grudge-studio.com`:
 
-- **Heroes and folk:** the six Toon RTS race characters (`/asset-packs/toon-rts-characters/glb/characters/*.glb`). Each one wears a single outfit picked from its modular kit (body, head, arms, legs, shoulder pads, one weapon). The kit has no animations, so the Bip001 limbs are swung in code while walking.
+- **Heroes and folk:** the six Toon RTS race characters (`/asset-packs/toon-rts-characters/glb/characters/*.glb`). Each one wears a single outfit picked from its modular kit (body, head, arms, legs, shoulder pads, one weapon). They're animated with the studio's baked Bip001 clips on the CDN (`/anims/baked/…`: idle, walking, running, jump). Speed sets one gait value that blends idle, walk and run, so starts and stops ramp smoothly, and the jump clip takes over in the air. The only baked forward run holds a rifle, so it supplies the legs and body and the walk supplies the arm swing. If the clips can't load, the limbs are swung in code instead.
 - **Places:** the orc settlement (tavern, smithy, hut, brewery, alchemist, bakery, tent, fountain) and the battle towers. Their texture maps are missing on the CDN, so roofs, walls and bases are painted by face direction and height until the textures are uploaded again.
-- **Bushes:** `Bush_Common.glb`. Trees and rocks are generated low-poly shapes, because the CDN tree GLBs are about 8.5 MB each.
+- **Trees:** Pine and broadleaf biomes use the studio's Kenney trees (`Pine_1/2`, `CommonTree_1/2`). The CDN copies are about 8.6 MB each, almost all 2048 px PNG textures, so the app ships compressed copies in `assets/nature/` (WebP at 512 px, quantized, about 0.2–0.3 MB each). They're drawn in a 4 × 4 grid of instanced meshes, so the camera and the sun's shadow only draw the cells they can see. Palms, dead trees and rocks are generated low-poly shapes.
+- **Bushes:** `Bush_Common.glb`.
 - **Terrain, water, sky and goals** (collect, reach a beacon, survive) are generated from the spec's seed, so the same spec always makes the same world.
 
 ### Physics
@@ -30,7 +31,11 @@ Make defaults to a **3D world**. ALE writes a small world spec (biome, sky, terr
 
 The layout is seeded and pure: the same spec places every tree, rock, crate, item and person in the same spot, whatever order the models load in. Raiders in a survive world hunt the hero from anywhere; elsewhere hostile folk give chase within 22 m.
 
-Run the simulation tests with `node --test apps/build-a-grudge/test/*.test.mjs` from the repository root.
+### Loading
+
+`js/assets.js` is one queue for the page: at most six downloads at once, with progress counted in bytes. Each model and clip is parsed once and shared by every world after that, so Play again starts at once; a world's teardown frees only what that world made. A world shows a progress bar until everything it needs has arrived. The CDN answers a missing path with an HTML page rather than a 404, so anything that doesn't parse counts as failed: a missing building or person is left out of the physics as well as the picture.
+
+Run the simulation tests with `node --test apps/build-a-grudge/test/*.test.mjs` from the repository root (simulation and asset queue).
 
 The spec is data, never code: `clean()` clamps every field and drops unknown names. When no writer answers, `fromIdea()` builds a spec from the sentence's keywords. Controls: WASD or arrows, Shift to run, Space to jump, drag to look. On touch screens the left half is a thumbstick and the right half looks.
 
