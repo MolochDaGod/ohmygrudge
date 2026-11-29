@@ -164,6 +164,12 @@ export function layoutWorld(S) {
     }
   });
 
+  // the quest against who actually stands in the world (layout can leave people out)
+  const placedRaiders = folk.filter((f) => f.mood === "hostile").length;
+  steps = steps.filter((q) => (q.do !== "talk" || folk.some((f) => f.race === q.race && f.mood !== "hostile")) && (q.do !== "defeat" || placedRaiders > 0));
+  steps.forEach((q) => { if (q.do === "defeat") q.count = Math.min(q.count, placedRaiders); });
+  if (!steps.length) steps = [{ do: beacon ? "reach" : "survive", time: 60 }];
+
   // crates to push about: near the buildings when there are any
   const crates = [], cg = rng(S.seed + 5), n = S.scatter.crates ?? 0;
   for (let i = 0, tries = 0; crates.length < n && tries < n * 20; tries++) {
@@ -255,15 +261,15 @@ export function createSim(RAPIER, S) {
   let stepAt = 0, left = L.steps[0].do === "survive" ? L.steps[0].time : 0;
   const events = [];
   const end = (won) => { if (over) return; over = won ? "won" : "lost"; events.push({ type: over }); };
-  for (const a of folk) { a.hp = a.max = a.mood === "hostile" ? 40 : a.mood === "guard" ? 60 : 30; a.push = null; a.fired = new Set(); a.near = false; }
+  for (const a of folk) { a.hp = a.max = a.mood === "hostile" ? 40 : a.mood === "guard" ? 60 : 30; a.raider = a.mood === "hostile"; a.push = null; a.fired = new Set(); a.inside = new Set(); }
   const alive = (a) => !a.gone && !a.dead;
   const say = (i, text) => text && events.push({ type: "say", who: i, text });
   // A person's rules are data from the world spec, never code: when (start, near, hit, hurt) → do (say, chase,
   // flee, guard, wander, give). They run here, so they behave the same in a browser and on a room server.
-  const fire = (i, when) => {
+  const fire = (i, when, only = -1) => {
     const a = folk[i];
     a.rules.forEach((r, k) => {
-      if (r.when !== when || (r.once !== false && a.fired.has(k))) return;
+      if (r.when !== when || (only >= 0 && k !== only) || (r.once !== false && a.fired.has(k))) return;
       a.fired.add(k);
       if (r.do === "say") say(i, r.text);
       else if (r.do === "chase") a.mood = "hostile";
@@ -285,7 +291,7 @@ export function createSim(RAPIER, S) {
       fire(i, "hit");
       if (a.hp <= a.max / 2) fire(i, "hurt");
       if (a.hp <= 0) {
-        a.dead = true; world.removeRigidBody(a.b); defeated++;
+        a.dead = true; world.removeRigidBody(a.b); if (a.raider) defeated++; // "defeat N raiders" counts raiders, not townsfolk you turned on
         const loot = a.rules.some((r) => r.do === "give") ? 0 : 5; gold += loot;
         events.push({ type: "defeat", who: i, defeated, gold, amount: loot });
       }
@@ -303,9 +309,13 @@ export function createSim(RAPIER, S) {
     if (q.do === "collect") return got >= items.length;
     if (q.do === "reach") return beacon && world.intersectionPair(hero.c, beacon.col);
     if (q.do === "survive") { left -= STEP; return left <= 0; }
-    if (q.do === "defeat") return defeated >= q.count;
+    if (q.do === "defeat") return defeated >= q.count || !folk.some((a) => a.raider && alive(a)); // no raiders left to fight (some never stood up): done
     if (q.do === "visit") return L.places.some((p) => p.kind === q.place && Math.hypot(p.x - h.x, p.z - h.z) < PLACES[p.kind].r + 3);
-    if (q.do === "talk") { const i = folk.findIndex((a) => alive(a) && a.race === q.race && a.mood !== "hostile" && Math.hypot(a.now.x - h.x, a.now.z - h.z) < 2.6); if (i >= 0) { say(i, q.reply); return true; } }
+    if (q.do === "talk") {
+      const can = folk.filter((a) => alive(a) && a.race === q.race && a.mood !== "hostile");
+      if (!can.length) return true; // nobody left to talk to: move on rather than strand the quest
+      const a = can.find((o) => Math.hypot(o.now.x - h.x, o.now.z - h.z) < 2.6); if (a) { say(folk.indexOf(a), q.reply); return true; }
+    }
     return false;
   };
 
@@ -320,7 +330,11 @@ export function createSim(RAPIER, S) {
     folk.forEach((a, i) => {
       if (!alive(a)) return;
       const toHero = Math.hypot(h.x - a.now.x, h.z - a.now.z);
-      if (toHero < (a.rules.find((r) => r.when === "near")?.dist || 6)) { if (!a.near) { a.near = true; fire(i, "near"); } } else if (toHero > (a.rules.find((r) => r.when === "near")?.dist || 6) + 2) a.near = false;
+      a.rules.forEach((r, k) => { // each near rule keeps its own distance
+        if (r.when !== "near") return;
+        const d = r.dist || 6;
+        if (toHero < d) { if (!a.inside.has(k)) { a.inside.add(k); fire(i, "near", k); } } else if (toHero > d + 2) a.inside.delete(k);
+      });
       if (a.push) { a.push.t -= STEP; move(a, a.push.x * STEP, a.push.z * STEP, false, false); if (a.push.t <= 0) a.push = null; return; } // knocked back
       let tx = null, tz = null, sp = 1.6;
       if (a.mood === "hostile" && toHero < sight && !over) { tx = h.x; tz = h.z; sp = 3.6; if (toHero < 1.4 && t - a.hitAt > 0.8) { a.hitAt = t; hp -= 12; events.push({ type: "hit", hp, from: i }); } }

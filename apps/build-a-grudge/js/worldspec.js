@@ -40,7 +40,7 @@ export function clean(s) {
     hero,
     places, folk,
     scatter: { trees: int(sc.trees, 0, 400, 120), rocks: int(sc.rocks, 0, 160, 40), bushes: int(sc.bushes, 0, 60, 20), crates: int(sc.crates, 0, 40, 8) },
-    goal: { type, count: int(g.count, 3, 20, 8), item: pickOf(["ember", "crystal", "coin"], g.item, "ember"), time: int(g.time, 30, 300, 90) },
+    goal: { type, count: type === "defeat" ? int(g.count, 1, 30, 3) : int(g.count, 3, 20, 8), item: pickOf(["ember", "crystal", "coin"], g.item, "ember"), time: int(g.time, 30, 300, 90) },
     ...(quest.length ? { quest } : {}),
   };
 }
