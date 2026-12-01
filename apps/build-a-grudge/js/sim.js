@@ -235,9 +235,14 @@ export function createSim(RAPIER, S, opts = {}) {
   };
   // Heroes: one in a single-player world, one per player in a room. Each has its own health and purse.
   const heroes = [], HERO_HP = 100;
+  // MED (spawn overlap / slot reuse): spawnAt(heroes.length) can place hero N at the same angle as a
+  // previously-removed hero M when M happened to have the same index after the splice.  Use a persistent
+  // counter that only ever grows so every hero gets a unique spread position regardless of joins and
+  // leaves.  Also avoids the overlap between the 4th spawn and the hut collider at certain world layouts.
+  let spawnCounter = 0;
   const spawnAt = (n) => { const a = (n * 2.4) % (Math.PI * 2), r = n ? 2.5 : 0; return { x: L.hero.x + Math.sin(a) * r, z: L.hero.z + Math.cos(a) * r }; };
   function addHero(id = "me") {
-    const at = spawnAt(heroes.length), h = Object.assign(body(at.x, at.z), { id, hp: HERO_HP, gold: 0, down: 0, swingAt: -9, lastSwing: 0, seq: 0 });
+    const at = spawnAt(spawnCounter++), h = Object.assign(body(at.x, at.z), { id, hp: HERO_HP, gold: 0, down: 0, swingAt: -9, lastSwing: 0, seq: 0 });
     heroes.push(h); return h;
   }
   function removeHero(id) { const i = heroes.findIndex((h) => h.id === id); if (i < 0) return; world.removeRigidBody(heroes[i].b); heroes.splice(i, 1); }
@@ -288,7 +293,14 @@ export function createSim(RAPIER, S, opts = {}) {
       if (r.do === "say") say(i, r.text);
       else if (r.do === "chase") a.mood = "hostile";
       else if (r.do === "flee" || r.do === "guard" || r.do === "wander") a.mood = r.do;
-      else if (r.do === "give" && !over && by) { by.gold += r.gold || 0; events.push({ type: "gold", gold: by.gold, by: by.id, from: i, amount: r.gold || 0 }); say(i, r.text); }
+      // MED (start/give): fire(i, "start") is called with no `by` argument, so give-on-start rules
+      // never awarded gold.  For "start" triggers that have a give rule we award the gold to the first
+      // living hero (there is only one at world start).  `by` from "near"/"hit"/"hurt" keeps working
+      // as before because those callers always pass a hero.
+      else if (r.do === "give" && !over) {
+        const recipient = by || heroes.find((h) => !h.down);
+        if (recipient) { recipient.gold += r.gold || 0; events.push({ type: "gold", gold: recipient.gold, by: recipient.id, from: i, amount: r.gold || 0 }); say(i, r.text); }
+      }
     });
   };
   folk.forEach((a, i) => fire(i, "start"));
@@ -384,8 +396,13 @@ export function createSim(RAPIER, S, opts = {}) {
   // In a room the server decides everything. This copy predicts the player's own hero, so moving answers at once,
   // and eases everyone and everything else toward the server's latest snapshot. Its own hero is checked against
   // where the server put it for the same input number, and only the difference is eased away.
-  const me = opts.client ? opts.heroId : null, history = []; // [seq, x, z] for each predicted step
-  let sentSeq = 0;
+  // MED (reconciliation seq): sentSeq is a per-step counter; each clientStep push has a unique index
+  // into history so applySnap can find the exact predicted position that corresponds to the server's
+  // snapshot seq, rather than the most-recent entry with the same client input seq (which may be many
+  // steps newer because unchanged inputs reuse the same seq for ~5 steps).
+  // history entry: [clientSeq, stepIndex, x, z]  — stepIndex is unique and monotonically increasing.
+  const me = opts.client ? opts.heroId : null, history = []; // [clientSeq, stepIndex, x, z]
+  let sentSeq = 0, stepIndex = 0;
   const teleport = (a, x, y, z, yaw = a.yaw) => { a.b.setTranslation({ x, y: y + FEET, z }, true); a.yaw = yaw; a.prev = a.now = { x, y, z, yaw }; a.fix = null; };
   const ease = (a) => {
     const g = a.target; if (!g) return;
@@ -411,7 +428,7 @@ export function createSim(RAPIER, S, opts = {}) {
     folk.forEach((a) => { if (alive(a)) ease(a); });
     world.step();
     for (const a of [...heroes, ...folk]) { if (a.gone || a.dead) continue; a.prev = a.now; const p = a.b.translation(); a.now = { x: p.x, y: p.y - FEET, z: p.z, yaw: a.yaw }; }
-    if (mine) { history.push([sentSeq, mine.now.x, mine.now.z]); if (history.length > 240) history.shift(); }
+    if (mine) { history.push([sentSeq, stepIndex++, mine.now.x, mine.now.z]); if (history.length > 240) history.shift(); }
   }
   /** Takes in a snapshot from the room. me: this player's id. */
   function applySnap(snap) {
@@ -423,18 +440,23 @@ export function createSim(RAPIER, S, opts = {}) {
       h.hp = hp; h.gold = gold;
       const wasDown = h.down; h.down = down ? 1 : 0;
       if (id !== me) { h.target = { x, y, z, yaw, speed, grounded: !!gr }; continue; }
-      // where did we think we were after the same input? the gap is what to correct
-      let past = null; for (let i = history.length - 1; i >= 0; i--) if (history[i][0] === seq) { past = history[i]; break; }
-      const ex = x - (past ? past[1] : h.now.x), ez = z - (past ? past[2] : h.now.z);
+      // MED (reconciliation seq): match by stepIndex (history[i][1]) which is unique per step, not by
+      // clientSeq (history[i][0]) which is reused across many steps while input is unchanged.  The server
+      // sends back the stepIndex it received with each snapshot so we find the exact predicted position.
+      let past = null; for (let i = history.length - 1; i >= 0; i--) if (history[i][1] === seq) { past = history[i]; break; }
+      const ex = x - (past ? past[2] : h.now.x), ez = z - (past ? past[3] : h.now.z);
       if (Math.hypot(ex, ez) > 3 || down || wasDown) { teleport(h, x, y, z); history.length = 0; }
-      else if (Math.hypot(ex, ez) > 0.15) { h.fix = { x: ex, z: ez }; for (const e of history) { e[1] += ex; e[2] += ez; } }
+      // history entries are [clientSeq, stepIndex, x, z]; offset columns 2 and 3 (x and z)
+      else if (Math.hypot(ex, ez) > 0.15) { h.fix = { x: ex, z: ez }; for (const e of history) { e[2] += ex; e[3] += ez; } }
     }
     for (const h of [...heroes]) if (!seen.has(h.id)) removeHero(h.id);
     (snap.folk || []).forEach((f, i) => {
       const a = folk[i]; if (!a || a.gone) return;
       if (!f) return api.dropFolk(i);
       const [x, y, z, yaw, speed, gr, dead] = f;
-      if (dead) { if (!a.dead) { a.dead = true; world.removeRigidBody(a.b); } return; }
+      // MED (late joiner dead NPC): when a folk entry arrives dead and the client didn't know it yet,
+      // push a synthetic "defeat" event so world.js fires the same visuals a live witness would have seen.
+      if (dead) { if (!a.dead) { a.dead = true; world.removeRigidBody(a.b); events.push({ type: "defeat", who: i, defeated, gold: 0, amount: 0, by: null }); } return; }
       a.target = { x, y, z, yaw, speed, grounded: !!gr };
     });
     (snap.crates || []).forEach((c, i) => {

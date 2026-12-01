@@ -222,7 +222,7 @@ export async function createWorld(container, spec, hooks = {}) {
   L.places.forEach((p, i) => {
     const def = PLACES[p.kind];
     loads.push(get(def.url).then((src) => {
-      if (!src) return sim.dropPlace(i); // no invisible walls
+      if (!src) return room ? undefined : sim.dropPlace(i); // no invisible walls (solo only: room server is authoritative)
       report.models++;
       const o = fitHeight(src.clone(true), def.h); paintUntextured(o, p.kind.startsWith("tower") || p.kind === "fountain" ? PAINT.stone : PAINT.orc, def.h); shadows(o);
       o.position.set(p.x, p.y, p.z); o.rotation.y = p.a; scene.add(o);
@@ -255,7 +255,12 @@ export async function createWorld(container, spec, hooks = {}) {
   };
   const heroP = makeActor(S.hero, true, rng(S.seed + 7));
   const looks = new Array(sim.folk.length).fill(null);
-  sim.folk.forEach((f, i) => loads.push(makeActor(f.race, f.armed, rng(f.outfit)).then((a) => { looks[i] = a; if (!a) sim.dropFolk(i); }))); // no invisible raiders
+  // MED (room-mode model failure): in a solo world a failed model load calls dropFolk(i) so there is no
+  // invisible attacker; but in a room the server is authoritative — if we drop a folk member locally the
+  // server keeps them, and the next snapshot will try to ease a non-existent body.  In room mode we
+  // suppress dropFolk and dropPlace: the server's first snapshot re-adds them anyway, and the client
+  // should never independently decide a folk member doesn't exist.
+  sim.folk.forEach((f, i) => loads.push(makeActor(f.race, f.armed, rng(f.outfit)).then((a) => { looks[i] = a; if (!a && !room) sim.dropFolk(i); }))); // no invisible raiders (solo only)
 
   // the goal's things
   const collect = L.steps.find((q) => q.do === "collect"), itemKind = collect?.item || S.goal.item, itemMs = [];

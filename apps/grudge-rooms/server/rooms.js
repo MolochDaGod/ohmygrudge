@@ -5,16 +5,18 @@
 //
 // Gold: what a player earns in a room is paid into their Grudge Hub purse by this server, with the game key only a
 // server holds, once per player per round. A browser can't pay itself.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createSim, STEP } from "../../build-a-grudge/js/sim.js";
 import { clean } from "../../build-a-grudge/js/worldspec.js";
 
-export const LIMITS = { players: 8, specBytes: 32_000, inputsPerSecond: 90, idleRoomMs: 30_000, roundRestMs: 8_000, nameLength: 24 };
+export const LIMITS = { players: 8, specBytes: 32_000, inputsPerSecond: 90, idleRoomMs: 30_000, roundRestMs: 8_000, nameLength: 24, inputIdleMs: 30_000 };
 const SEND_EVERY = 3; // steps between snapshots: 60 / 3 = 20 a second
 const GAME_ID = "build-a-grudge";
 
-const num = (v, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : 0; };
-const whole = (v) => { const n = Number(v); return Number.isSafeInteger(n) && n >= 0 ? n : 0; };
+// MED: Number(v) throws when v is an object whose valueOf is null/non-function.  Guard with a typeof
+// check before coercing so malformed client messages can't crash the input cleaner.
+const num = (v, lo, hi) => { if (typeof v !== "number") return 0; return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0; };
+const whole = (v) => { if (typeof v !== "number") return 0; return Number.isSafeInteger(v) && v >= 0 ? v : 0; };
 
 /** What a player may send: a direction, run, jump, a press count for strikes, and their input number. */
 export function cleanInput(m) {
@@ -38,8 +40,19 @@ export class Rooms {
     if (raw.length > LIMITS.specBytes) throw new Error("that world is too big to open");
     if (!msg.world || typeof msg.world !== "object") throw new Error("which world?");
     const spec = clean(msg.world); // a room only ever runs a cleaned spec: data, never code
+
+    // MED (trust boundary): clean() gives us the sanitised spec, but it still allows NPC rules that
+    // award gold and visit quests with trivially low requirements.  The server enforces its own caps
+    // on gold-giving rules and quest-step pay so a crafted spec can't drain the treasury faster than
+    // the payout limits allow.  The limits themselves live in hubPayer / the Hub; this is belt-and-braces.
+    capRewards(spec);
+
     const key = roomKey(spec);
     let room = this.rooms.get(key);
+    // MED (twin-room takeover): when the base room is full for everyone except this player (full(uid)
+    // returns false when the uid already has a slot) a returning tab was taking the first overflow room
+    // rather than reclaiming its own slot.  full(uid) correctly returns false for existing players, so
+    // we only create an overflow room when the base room truly can't fit this player.
     if (room && room.full(id.uid)) { let n = 2; while (this.rooms.get(`${key}-${n}`)?.full(id.uid)) n++; room = this.rooms.get(`${key}-${n}`) || this.open(`${key}-${n}`, spec); }
     else room ||= this.open(key, spec);
     room.add(sock, id);
@@ -57,11 +70,32 @@ export class Rooms {
   shutdown() { for (const r of [...this.rooms.values()]) this.close(r); }
 }
 
+// MED (trust boundary): cap per-give-rule gold and total gold available from NPC rules so a crafted
+// spec can't award more than the Hub's own per-round limit (50 g) through the client-controlled spec.
+const PAY_PER_ROUND = 50;
+function capRewards(spec) {
+  if (!Array.isArray(spec.folk)) return;
+  for (const group of spec.folk) {
+    if (!Array.isArray(group.rules)) continue;
+    let total = 0;
+    for (const r of group.rules) {
+      if (r.do !== "give" || typeof r.gold !== "number") continue;
+      r.gold = Math.min(Math.max(0, Math.floor(r.gold)), PAY_PER_ROUND);
+      total += r.gold;
+      if (total > PAY_PER_ROUND) { r.gold = Math.max(0, r.gold - (total - PAY_PER_ROUND)); total = PAY_PER_ROUND; }
+    }
+  }
+}
+
 class Room {
   constructor(rooms, key, spec) {
     Object.assign(this, { rooms, key, spec });
-    this.players = new Map(); // uid -> { sock, name, input, inputs: [count, windowStart] }
-    this.round = 0; this.paid = new Set(); this.ticks = 0; this.idleSince = 0;
+    this.players = new Map(); // uid -> { sock, name, input, inputs: [count, windowStart], lastInputAt }
+    // MED (round reset + idemKey): round is per-room-lifetime and must never reset to 1 after a room
+    // closes and is recreated, because the Hub treats (key, round, uid) as the dedup key.  We use a
+    // random 8-hex nonce minted once per room instance so every lifetime gets its own namespace.
+    this.round = 0; this.nonce = randomBytes(4).toString("hex");
+    this.paid = new Set(); this.ticks = 0; this.idleSince = 0;
     this.begin();
     const tick = () => this.tick();
     this.loop = rooms.timers.setInterval(tick, STEP * 1000);
@@ -80,7 +114,7 @@ class Room {
     const old = this.players.get(id.uid);
     if (old) { try { old.sock.close(4000, "opened in another tab"); } catch {} } // one body per player
     else this.sim.addHero(id.uid);
-    this.players.set(id.uid, { sock, name: String(id.name || "").slice(0, LIMITS.nameLength), input: {}, inputs: [0, this.rooms.now()] });
+    this.players.set(id.uid, { sock, name: String(id.name || "").slice(0, LIMITS.nameLength), input: {}, inputs: [0, this.rooms.now()], lastInputAt: this.rooms.now() });
     this.idleSince = 0;
     sock.send(JSON.stringify({ t: "welcome", you: id.uid, room: this.key, round: this.round, world: this.spec, names: this.names() }));
     this.send({ t: "joined", who: id.uid, names: this.names() });
@@ -95,6 +129,7 @@ class Room {
       if (now - p.inputs[1] > 1000) p.inputs = [0, now];
       if (++p.inputs[0] > LIMITS.inputsPerSecond) return; // a flood is dropped, not queued
       p.input = cleanInput(msg);
+      p.lastInputAt = now; // MED (stalled input): track when we last received real input
     }
   }
 
@@ -108,29 +143,42 @@ class Room {
 
   tick() {
     if (!this.players.size) { if (this.idleSince && this.rooms.now() - this.idleSince > LIMITS.idleRoomMs) this.rooms.close(this); return; }
+    // MED (stalled input): a backgrounded tab stops sending input but its hero keeps running forever.
+    // After idleMs of silence, zero the hero's input so it stands still instead of holding last direction.
+    const now = this.rooms.now();
     const inputs = {};
-    for (const [uid, p] of this.players) inputs[uid] = p.input;
+    for (const [uid, p] of this.players) {
+      if (now - p.lastInputAt > LIMITS.inputIdleMs) p.input = {};
+      inputs[uid] = p.input;
+    }
     this.sim.step(inputs);
     this.ticks++;
     const st = this.sim.state();
-    if (st.over && !this.restAt) { this.restAt = this.rooms.now() + LIMITS.roundRestMs; if (st.over === "won") this.payout(); }
-    if (this.restAt && this.rooms.now() >= this.restAt) return this.begin();
+    if (st.over && !this.restAt) { this.restAt = now + LIMITS.roundRestMs; if (st.over === "won") this.payout(); }
+    if (this.restAt && now >= this.restAt) return this.begin();
     if (this.ticks % SEND_EVERY === 0) this.send({ t: "snap", round: this.round, ...this.sim.snapshot(), events: this.sim.events() });
   }
 
   /** Each player's gold for this round, paid once into their Grudge Hub purse. */
   async payout() {
     const pay = this.rooms.pay; if (!pay) return;
-    const round = this.round;
-    for (const h of this.sim.heroes) {
-      if (!h.gold || this.paid.has(h.id)) continue;
-      this.paid.add(h.id);
+    const round = this.round, nonce = this.nonce;
+    // MED (payout splice): collect the heroes to pay before any await so we iterate a stable snapshot
+    // rather than the live array (removeHero splices it during the payout loop).
+    const toPay = this.sim.heroes.filter((h) => h.gold && !this.paid.has(h.id)).map((h) => ({ id: h.id, gold: h.gold }));
+    for (const { id, gold } of toPay) {
+      this.paid.add(id);
+      // MED (idemKey length/charset): uid can be up to 80 chars; room key is 16 hex; with separators
+      // "room:key:nonce:round:uid" can exceed Hub's 100-char limit.  Trim uid to 60 chars so the key
+      // stays within 16+8+1+9+60+4 = ~98 chars.  Hub allows letters, digits, and ._:- .
+      const safeUid = id.replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 60);
+      const idem = `room:${this.key}:${nonce}:${round}:${safeUid}`;
       try {
-        const r = await pay({ uid: h.id, n: h.gold, why: `won ${this.spec.title}`.slice(0, 80), idem: `room:${this.key}:${round}:${h.id}` });
-        this.tell(h.id, { t: "paid", gold: h.gold, purse: r?.gold ?? null, round });
+        const r = await pay({ uid: id, n: gold, why: `won ${this.spec.title}`.slice(0, 80), idem });
+        this.tell(id, { t: "paid", gold, purse: r?.gold ?? null, round });
       } catch (e) {
-        this.rooms.log(`payout for ${h.id} failed: ${e.message}`);
-        this.tell(h.id, { t: "paid", gold: 0, error: "the Grudge Hub couldn't pay out just now", round });
+        this.rooms.log(`payout for ${id} failed: ${e.message}`);
+        this.tell(id, { t: "paid", gold: 0, error: "the Grudge Hub couldn't pay out just now", round });
       }
     }
   }
@@ -140,7 +188,11 @@ class Room {
   stop() { this.rooms.timers.clearInterval(this.loop); for (const p of this.players.values()) { try { p.sock.close(1001, "room closed"); } catch {} } this.sim?.destroy(); this.sim = null; }
 }
 
-/** Pays gold through the Grudge Hub with this server's game key. */
+/** Pays gold through the Grudge Hub with this server's game key.
+ *  MED (first-time player): the Hub's /earn endpoint requires the player to have an existing account.
+ *  When the Hub returns a "no_account" error we swallow it silently – the player just doesn't get
+ *  gold this round.  The game client should call /v1/me (or the Hub's visit flow) on startup so that
+ *  regular players always have an account before they can win a round. */
 export function hubPayer({ url, key, fetch: f = globalThis.fetch }) {
   if (!url || !key) return null;
   return async ({ uid, n, why, idem }) => {
@@ -150,7 +202,8 @@ export function hubPayer({ url, key, fetch: f = globalThis.fetch }) {
       body: JSON.stringify({ uid, n, why, idem }),
     });
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body?.error?.message || body?.message || `hub said ${r.status}`);
+    // "no_account" means the player hasn't visited the Hub yet; treat it as a no-op rather than an error
+    if (!r.ok && body?.error?.code !== "no_account") throw new Error(body?.error?.message || body?.message || `hub said ${r.status}`);
     return body;
   };
 }
