@@ -243,11 +243,20 @@ export function createSim(RAPIER, S, opts = {}) {
   const spawnAt = (n) => { const a = (n * 2.4) % (Math.PI * 2), r = n ? 2.5 : 0; return { x: L.hero.x + Math.sin(a) * r, z: L.hero.z + Math.cos(a) * r }; };
   function addHero(id = "me") {
     const at = spawnAt(spawnCounter++), h = Object.assign(body(at.x, at.z), { id, hp: HERO_HP, gold: 0, down: 0, swingAt: -9, lastSwing: 0, seq: 0 });
-    heroes.push(h); return h;
+    heroes.push(h);
+    // MED (defer start rules in server mode): fire start rules on the first hero addition in server
+    // mode so give-on-start rules find a living recipient rather than being lost to the void.
+    if (!startFired) { startFired = true; folk.forEach((_, i) => fire(i, "start")); }
+    return h;
   }
   function removeHero(id) { const i = heroes.findIndex((h) => h.id === id); if (i < 0) return; world.removeRigidBody(heroes[i].b); heroes.splice(i, 1); }
   const folk = L.folk.map((f) => Object.assign(body(f.x, f.z), { ...f, wander: { x: f.x, z: f.z, t: 0 }, hitAt: -1, g: rng(f.outfit + 11) }));
   if (!opts.noHero) addHero(opts.heroId || "me");
+  // MED (defer start rules in server mode): when noHero is true the sim is created before any player
+  // joins (rooms.js begin()), so folk.forEach(fire(i,"start")) below would find no heroes and give-on-
+  // start rules would award gold to nobody — the rule is marked fired and the gold is permanently lost
+  // for every server round.  Defer start rules until the first addHero call and fire them then.
+  let startFired = !opts.noHero; // in browser mode start rules already fire at the bottom of this scope
 
   const lim = R * 0.92, flags = R9.QueryFilterFlags.EXCLUDE_SENSORS;
   const move = (a, dx, dz, jump, turn = true) => {
@@ -303,7 +312,7 @@ export function createSim(RAPIER, S, opts = {}) {
       }
     });
   };
-  folk.forEach((a, i) => fire(i, "start"));
+  if (!opts.noHero) folk.forEach((a, i) => fire(i, "start")); // server mode: deferred to first addHero
   const strike = (hero) => {
     events.push({ type: "swing", by: hero.id });
     const h = hero.now, fx = -Math.sin(hero.yaw), fz = -Math.cos(hero.yaw); // a hero faces -Z at yaw 0

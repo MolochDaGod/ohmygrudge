@@ -172,18 +172,20 @@ class Room {
     const toPay = this.sim.heroes.filter((h) => h.gold && !paidThisRound.has(h.id)).map((h) => ({ id: h.id, gold: h.gold }));
     for (const { id, gold } of toPay) {
       paidThisRound.add(id);
-      // MED (idemKey length/charset): uid can be up to 80 chars; room key is 16 hex; with separators
-      // "room:key:nonce:round:uid" can exceed Hub's 100-char limit.  Trim uid to 60 chars so the key
-      // stays within 16+8+1+9+60+4 = ~98 chars.  Hub allows letters, digits, and ._:- .
-      // MED (safeUid collision): stripping forbidden chars can make distinct ids identical (e.g. "a|b"
-      // and "ab" both become "ab").  Append the original id's length as a decimal suffix separated by
-      // "-" so colliding sanitised prefixes still produce unique keys.
-      const stripped = id.replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 55);
-      const safeUid = `${stripped}-${id.length}`;
+      // HIGH (payout cap): capRewards() limits per-rule gold but a player can still accumulate gold
+      // from multiple NPC hits across a round (count=6 NPCs × 50 g rule = 300 g).  Cap the aggregate
+      // per-player payout to PAY_PER_ROUND before passing it to the Hub so a crafted spec can't pay
+      // more per round than the intended maximum regardless of how many NPCs fire.
+      const cappedGold = Math.min(gold, PAY_PER_ROUND);
+      // HIGH (safeUid collision): truncation + length suffix still collides for UIDs that differ only
+      // after char 55 and have the same length.  Hash the full UID to a 16-hex string instead — always
+      // ≤16 chars, only hex chars (all in Hub's allowed charset), and collision-resistant.
+      // "room:key:nonce:round:uid" = 16+1+8+1+9+1+16 = 52 chars — well within Hub's 100-char limit.
+      const safeUid = createHash("sha256").update(id).digest("hex").slice(0, 16);
       const idem = `room:${this.key}:${nonce}:${round}:${safeUid}`;
       try {
-        const r = await pay({ uid: id, n: gold, why: `won ${this.spec.title}`.slice(0, 80), idem });
-        this.tell(id, { t: "paid", gold, purse: r?.gold ?? null, round });
+        const r = await pay({ uid: id, n: cappedGold, why: `won ${this.spec.title}`.slice(0, 80), idem });
+        this.tell(id, { t: "paid", gold: cappedGold, purse: r?.gold ?? null, round });
       } catch (e) {
         this.rooms.log(`payout for ${id} failed: ${e.message}`);
         this.tell(id, { t: "paid", gold: 0, error: "the Grudge Hub couldn't pay out just now", round });
@@ -210,8 +212,10 @@ export function hubPayer({ url, key, fetch: f = globalThis.fetch }) {
       body: JSON.stringify({ uid, n, why, idem }),
     });
     const body = await r.json().catch(() => ({}));
-    // "no_account" means the player hasn't visited the Hub yet; treat it as a no-op rather than an error
-    if (!r.ok && body?.error?.code !== "no_account") throw new Error(body?.error?.message || body?.message || `hub said ${r.status}`);
+    // "no_account" means the player hasn't visited the Hub yet; treat it as a no-op rather than an error.
+    // HIGH (no_account error shape): the Hub returns { error: "no_account", message: "..." } — a string,
+    // not { error: { code: "..." } } — so we must compare body.error (string) not body.error.code.
+    if (!r.ok && body?.error !== "no_account") throw new Error(body?.message || `hub said ${r.status}`);
     return body;
   };
 }
