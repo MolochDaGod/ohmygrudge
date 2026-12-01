@@ -398,8 +398,12 @@ export async function createWorld(container, spec, hooks = {}) {
     const t = now / 1000, before = sim.hero.now;
     let inp = input();
     if (room) { // send what changed, and at least five times a second so the server knows we're here
+      // MED (high-Hz send rate): on 144/240-Hz displays inp changes every frame when the camera orbits,
+      // sending far more than the server's 90-input/s limit and causing Room.hear() to silently discard
+      // legitimate direction/strike changes for the rest of each window.  Enforce an 11 ms minimum
+      // between sends (≈90/s) so bursts never exceed the server's rate limit.
       const key = JSON.stringify(inp);
-      if (key !== lastSent || now - sentAt > 200) { lastSent = key; sentAt = now; room.send({ t: "input", ...inp, seq: ++seq }); }
+      if ((key !== lastSent || now - sentAt > 200) && now - sentAt >= 11) { lastSent = key; sentAt = now; room.send({ t: "input", ...inp, seq: ++seq }); }
       inp = { ...inp, seq };
     }
     const alpha = sim.advance(dt, inp);
