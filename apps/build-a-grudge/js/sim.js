@@ -241,22 +241,23 @@ export function createSim(RAPIER, S, opts = {}) {
   // leaves.  Also avoids the overlap between the 4th spawn and the hut collider at certain world layouts.
   let spawnCounter = 0;
   const spawnAt = (n) => { const a = (n * 2.4) % (Math.PI * 2), r = n ? 2.5 : 0; return { x: L.hero.x + Math.sin(a) * r, z: L.hero.z + Math.cos(a) * r }; };
+  // MED (defer start rules in server mode): when noHero is true the sim is created before any player
+  // joins (rooms.js begin()), so folk.forEach(fire(i,"start")) below would find no heroes and give-on-
+  // start rules would award gold to nobody — the rule is marked fired and the gold is permanently lost
+  // for every server round.  Defer start rules until the first addHero call and fire them then.
+  // Declared here (before addHero's definition) so the let TDZ does not trigger when addHero is called
+  // from createSim's own body (line below, browser mode).
+  let startFired = !opts.noHero;
   function addHero(id = "me") {
     const at = spawnAt(spawnCounter++), h = Object.assign(body(at.x, at.z), { id, hp: HERO_HP, gold: 0, down: 0, swingAt: -9, lastSwing: 0, seq: 0 });
     heroes.push(h);
-    // MED (defer start rules in server mode): fire start rules on the first hero addition in server
-    // mode so give-on-start rules find a living recipient rather than being lost to the void.
+    // Fire deferred start rules on first hero in server mode.
     if (!startFired) { startFired = true; folk.forEach((_, i) => fire(i, "start")); }
     return h;
   }
   function removeHero(id) { const i = heroes.findIndex((h) => h.id === id); if (i < 0) return; world.removeRigidBody(heroes[i].b); heroes.splice(i, 1); }
   const folk = L.folk.map((f) => Object.assign(body(f.x, f.z), { ...f, wander: { x: f.x, z: f.z, t: 0 }, hitAt: -1, g: rng(f.outfit + 11) }));
   if (!opts.noHero) addHero(opts.heroId || "me");
-  // MED (defer start rules in server mode): when noHero is true the sim is created before any player
-  // joins (rooms.js begin()), so folk.forEach(fire(i,"start")) below would find no heroes and give-on-
-  // start rules would award gold to nobody — the rule is marked fired and the gold is permanently lost
-  // for every server round.  Defer start rules until the first addHero call and fire them then.
-  let startFired = !opts.noHero; // in browser mode start rules already fire at the bottom of this scope
 
   const lim = R * 0.92, flags = R9.QueryFilterFlags.EXCLUDE_SENSORS;
   const move = (a, dx, dz, jump, turn = true) => {
