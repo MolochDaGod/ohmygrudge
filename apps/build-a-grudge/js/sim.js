@@ -318,7 +318,9 @@ export function createSim(RAPIER, S, opts = {}) {
       if (a.hp <= a.max / 2) fire(i, "hurt", hero);
       if (a.hp <= 0) {
         a.dead = true; world.removeRigidBody(a.b); if (a.raider) defeated++; // "defeat N raiders" counts raiders, not townsfolk you turned on
-        const loot = a.rules.some((r) => r.do === "give") ? 0 : 5; hero.gold += loot;
+        // MED (NPC give rule defeat reward): give rules fire when the NPC is alive; defeating them still
+        // earns the standard 5-gold loot regardless of whether they had a give rule.
+        const loot = 5; hero.gold += loot;
         events.push({ type: "defeat", who: i, defeated, gold: hero.gold, amount: loot, by: hero.id });
       }
     });
@@ -440,10 +442,10 @@ export function createSim(RAPIER, S, opts = {}) {
       h.hp = hp; h.gold = gold;
       const wasDown = h.down; h.down = down ? 1 : 0;
       if (id !== me) { h.target = { x, y, z, yaw, speed, grounded: !!gr }; continue; }
-      // MED (reconciliation seq): match by stepIndex (history[i][1]) which is unique per step, not by
-      // clientSeq (history[i][0]) which is reused across many steps while input is unchanged.  The server
-      // sends back the stepIndex it received with each snapshot so we find the exact predicted position.
-      let past = null; for (let i = history.length - 1; i >= 0; i--) if (history[i][1] === seq) { past = history[i]; break; }
+      // The server echoes back the last input.seq it received for this hero (h.seq).  Match the history
+      // by clientSeq (history[i][0]) — the latest history entry whose clientSeq <= seq is the best
+      // available estimate of where the client was when that input was first applied.
+      let past = null; for (let i = history.length - 1; i >= 0; i--) if (history[i][0] === seq) { past = history[i]; break; }
       const ex = x - (past ? past[2] : h.now.x), ez = z - (past ? past[3] : h.now.z);
       if (Math.hypot(ex, ez) > 3 || down || wasDown) { teleport(h, x, y, z); history.length = 0; }
       // history entries are [clientSeq, stepIndex, x, z]; offset columns 2 and 3 (x and z)

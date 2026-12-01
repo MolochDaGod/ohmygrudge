@@ -5,6 +5,7 @@
 import * as THREE from "../vendor/three/three.module.min.js";
 import { clone as cloneSkinned } from "../vendor/three/SkeletonUtils.js";
 import { PLACES, RACES, TREE_OF, rng, createSim } from "./sim.js";
+import { clean } from "./worldspec.js";
 import { loadModel, loadClip, loadTracker } from "./assets.js";
 import { Gait } from "./gait.js";
 import { joinRoom } from "./room.js";
@@ -143,7 +144,9 @@ export async function createWorld(container, spec, hooks = {}) {
     try { room = await joinRoom(hooks.room.url, hooks.room.token, S); } catch (e) { alone = e.message; }
     if (hooks.signal?.aborted) { room?.close(); quit(); return null; }
   }
-  sim = createSim(RAPIER, S, room ? { client: true, heroId: room.you } : {});
+  // MED (spec divergence): the room server always runs clean(spec), so use the same cleaned spec on the
+  // client to guarantee identical crate counts and scatter values when the original spec omits them.
+  sim = createSim(RAPIER, room ? clean(S) : S, room ? { client: true, heroId: room.you } : {});
   report.room = room ? room.key : null;
   const L = sim.layout, { heightAt, waterY, R } = sim;
 
