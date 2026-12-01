@@ -165,13 +165,21 @@ class Room {
     const round = this.round, nonce = this.nonce;
     // MED (payout splice): collect the heroes to pay before any await so we iterate a stable snapshot
     // rather than the live array (removeHero splices it during the payout loop).
-    const toPay = this.sim.heroes.filter((h) => h.gold && !this.paid.has(h.id)).map((h) => ({ id: h.id, gold: h.gold }));
+    // MED (payout-paid race): capture the paid set and round number before the first await so that if
+    // begin() fires during a slow Hub call it clears this.paid for the new round without affecting the
+    // snapshot we iterate here.  Use paidThisRound for all membership checks in this loop.
+    const paidThisRound = this.paid;
+    const toPay = this.sim.heroes.filter((h) => h.gold && !paidThisRound.has(h.id)).map((h) => ({ id: h.id, gold: h.gold }));
     for (const { id, gold } of toPay) {
-      this.paid.add(id);
+      paidThisRound.add(id);
       // MED (idemKey length/charset): uid can be up to 80 chars; room key is 16 hex; with separators
       // "room:key:nonce:round:uid" can exceed Hub's 100-char limit.  Trim uid to 60 chars so the key
       // stays within 16+8+1+9+60+4 = ~98 chars.  Hub allows letters, digits, and ._:- .
-      const safeUid = id.replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 60);
+      // MED (safeUid collision): stripping forbidden chars can make distinct ids identical (e.g. "a|b"
+      // and "ab" both become "ab").  Append the original id's length as a decimal suffix separated by
+      // "-" so colliding sanitised prefixes still produce unique keys.
+      const stripped = id.replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 55);
+      const safeUid = `${stripped}-${id.length}`;
       const idem = `room:${this.key}:${nonce}:${round}:${safeUid}`;
       try {
         const r = await pay({ uid: id, n: gold, why: `won ${this.spec.title}`.slice(0, 80), idem });

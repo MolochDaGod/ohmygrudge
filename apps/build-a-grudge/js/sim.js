@@ -438,6 +438,9 @@ export function createSim(RAPIER, S, opts = {}) {
     for (const [id, x, y, z, yaw, speed, gr, hp, gold, down, seq] of snap.heroes || []) {
       seen.add(id);
       let h = heroes.find((o) => o.id === id);
+      // MED (new-hero yaw): pass the server's yaw so the client hero faces the right direction from the
+      // first frame; without it the hero spawns at yaw 0 and strikes in the wrong direction until the
+      // first movement input arrives.
       if (!h) { h = addHero(id); teleport(h, x, y, z, yaw); }
       h.hp = hp; h.gold = gold;
       const wasDown = h.down; h.down = down ? 1 : 0;

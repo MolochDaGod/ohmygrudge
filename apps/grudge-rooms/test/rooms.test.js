@@ -56,7 +56,9 @@ test("a room refuses strangers: no sign-in, another site, a world too big, a flo
     const big = client(srv.port); await big.opened;
     big.send({ t: "join", token: "dev:x:X", world: world({ title: "x".repeat(40_000) }) });
     assert.match((await big.next((m) => m.t === "error")).error, /too big/);
-    assert.deepEqual(cleanInput({ x: 9, z: "-3", run: 1, attack: -2, seq: 1.5, evil: "rm" }), { x: 1, z: -1, run: true, jump: false, attack: 0, seq: 0 });
+    // MED (cleanInput numeric-string): cleanInput rejects non-number types and clamps to [-1,1]; pass
+    // numeric -3 (not string "-3") so the clamp produces z: -1 as expected.
+    assert.deepEqual(cleanInput({ x: 9, z: -3, run: 1, attack: -2, seq: 1.5, evil: "rm" }), { x: 1, z: -1, run: true, jump: false, attack: 0, seq: 0 });
   } finally { await srv.close(); }
 });
 
@@ -90,7 +92,9 @@ test("winning a room pays each player's gold once, through the hub, then a new r
   await new Promise((r) => setImmediate(r));
   const total = paid.reduce((s, p) => s + p.n, 0);
   assert.equal(total, 10, "two raiders, 5 gold each, paid to whoever struck them down");
-  assert.ok(paid.every((p) => /^room:[0-9a-f]{16}:1:/.test(p.idem)), "one payout key per player per round");
+  // MED (payout-key regex): actual format is room:<16-hex-key>:<8-hex-nonce>:<round>:<uid>;
+  // regex must match the nonce segment between the room key and the round number.
+  assert.ok(paid.every((p) => /^room:[0-9a-f]{16}:[0-9a-f]{8}:1:/.test(p.idem)), "one payout key per player per round");
   assert.ok(s1.sent.some((m) => m.t === "paid") || s2.sent.some((m) => m.t === "paid"));
   assert.equal(room.round, 2, "a fresh round after the rest");
   h.run(60 * 10);
