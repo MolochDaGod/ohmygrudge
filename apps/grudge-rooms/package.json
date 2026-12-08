@@ -1,0 +1,19 @@
+{
+  "name": "grudge-rooms",
+  "version": "0.1.0",
+  "description": "Grudge Studio's room server: every Build a Grudge world is a live room, run on the server the way Spawn runs a world.",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "HUB_DEV_AUTH=1 node --watch server/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

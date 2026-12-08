@@ -3,6 +3,7 @@ import { createPlayer } from "./player.js";
 import { askAle, pickGame } from "./ale.js";
 import { makeGame, makeWorld, madeGames, keepGame, forgetGame } from "./maker.js";
 import { createWorld } from "./world.js";
+import { roomsUrl } from "./room.js";
 import { ingest, session, startLogin, signOut } from "./auth.js";
 
 const PENDING = "bag.pending";
@@ -175,7 +176,8 @@ async function play(id) {
   if (game.kind === "world" && game.spec) {
     const mine = showing, abort = new AbortController();
     try {
-      const w = await createWorld(stage, game.spec, { onRestart: () => play(id), signal: abort.signal });
+      const url = roomsUrl(), token = session().token; // every world is a live room when there is a room server and a sign-in
+      const w = await createWorld(stage, game.spec, { onRestart: () => play(id), signal: abort.signal, room: url && token ? { url, token } : null });
       if (mine !== showing) { w?.destroy(); return; } // you left while it loaded
       player = w;
     } catch (e) {

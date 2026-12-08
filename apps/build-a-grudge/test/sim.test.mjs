@@ -257,6 +257,40 @@ test("nobody starts on top of the hero", () => {
   assert.ok(checked > 200);
 });
 
+// ---- a room: the server's world and a player's copy ----
+test("a player's copy predicts its own hero and follows the server for everything else", () => {
+  const S = fromIdea("a dwarf village under orc raid", 31);
+  const server = createSim(RAPIER, S, { noHero: true });
+  server.addHero("ana"); server.addHero("bo");
+  const ana = createSim(RAPIER, S, { client: true, heroId: "ana" });
+  for (let i = 0; i < 6 * 60; i++) {
+    const mine = { x: 1, z: -0.4, run: true, seq: Math.floor(i / 2) + 1 }; // a new input every other step
+    ana.step(mine);
+    server.step({ ana: mine, bo: { x: -1, z: 0.2 } });
+    if (i % 3 === 2) { const s = server.snapshot(); s.events = server.events(); ana.applySnap(s); } // 20 snapshots a second
+  }
+  const sh = server.heroes.find((h) => h.id === "ana").now, ch = ana.hero.now;
+  assert.equal(ana.heroes.length, 2, "the other player appears");
+  assert.ok(Math.hypot(sh.x - ch.x, sh.z - ch.z) < 0.8, `own hero within 0.8 m of the server (${Math.hypot(sh.x - ch.x, sh.z - ch.z).toFixed(2)})`);
+  const sb = server.heroes.find((h) => h.id === "bo").now, cb = ana.heroes.find((h) => h.id === "bo").now;
+  assert.ok(Math.hypot(sb.x - cb.x, sb.z - cb.z) < 1, "the other player is where the server has them");
+  server.folk.forEach((a, i) => { if (!a.dead && !a.gone) assert.ok(Math.hypot(a.now.x - ana.folk[i].now.x, a.now.z - ana.folk[i].now.z) < 1.2, `folk ${i} follows the server`); });
+  assert.equal(ana.state().steps, server.state().steps);
+  // a player who leaves disappears
+  server.removeHero("bo"); const s = server.snapshot(); ana.applySnap(s); assert.equal(ana.heroes.length, 1);
+  server.destroy(); ana.destroy();
+});
+
+test("in a room, a player's own strike is only shown, never landed by the copy", () => {
+  const S = flat({ folk: [{ race: "orc", count: 1, mood: "hostile" }] });
+  const c = createSim(RAPIER, S, { client: true, heroId: "ana" }), server = createSim(RAPIER, S, { noHero: true });
+  server.addHero("ana"); c.applySnap(server.snapshot());
+  c.step({ attack: 1, seq: 1 });
+  assert.deepEqual(c.events().map((e) => e.type), ["swing"]);
+  assert.equal(c.folk[0].hp, c.folk[0].max, "the copy took no health off");
+  c.destroy(); server.destroy();
+});
+
 test("each near rule keeps its own distance", () => {
   const sim = createSim(RAPIER, flat({ folk: [{ race: "dwarf", count: 1, mood: "guard", rules: [{ when: "near", do: "say", text: "Hail!", dist: 20 }, { when: "near", do: "give", gold: 9, text: "For you.", dist: 2 }] }] }));
   const [dw] = sim.folk;
