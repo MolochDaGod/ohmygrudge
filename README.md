@@ -52,8 +52,9 @@ Agents load
 | [`apps/grudge-rooms`](apps/grudge-rooms) | Live rooms: the server runs the world, up to 8 players each | Merged, not deployed. Until it is, every world is played alone |
 
 Pull requests in this fork go to `main` (the upstream project below uses `dev`).
-`.github/workflows/grudge.yml` tests all three apps and plays three made-up
-worlds in a real browser before a merge.
+When a pull request touches one of these three apps or the workflow itself,
+`.github/workflows/grudge.yml` tests all three and plays three made-up worlds
+in a real browser.
 
 | Practice | Rule |
 | --- | --- |
