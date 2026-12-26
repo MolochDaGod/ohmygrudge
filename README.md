@@ -37,12 +37,23 @@ instead of across five different apps.
 
 This fork is the Grudge Studio client source. The client app is
 [Build a Grudge](https://build.grudge-studio.com) (`apps/build-a-grudge`).
-Sign in is Grudge ID. ALE answers in everyday English. The five playable
-games are authored and run in a sandboxed frame. Keys stay on the existing
-Cloudflare agent. The 3D canvas stays
-[builder.grudge-studio.com](https://builder.grudge-studio.com).
+Sign in is Grudge ID. ALE answers in everyday English: it turns a sentence
+into a 3D world (Rapier physics, fighting, people with their own rules, quests)
+or a quick 2D arcade game, next to five authored starters. Games run in a
+sandboxed frame. Keys stay on the existing Cloudflare agent. The 3D canvas
+stays [builder.grudge-studio.com](https://builder.grudge-studio.com).
 Agents load
 [`grudge/client-law`](packages/plugin-examples/grudge-client-law/skills/grudge-client-law/SKILL.md).
+
+| App | What it is | State (26 Dec 2026) |
+| --- | --- | --- |
+| [`apps/build-a-grudge`](apps/build-a-grudge) | The game maker and its worlds | Live at [build.grudge-studio.com](https://build.grudge-studio.com) |
+| [`apps/grudge-hub`](apps/grudge-hub) | One Grudge ID, character and gold purse across every game, kept by the server | Merged, not deployed: needs a host, Postgres, and how Grudge ID checks a token |
+| [`apps/grudge-rooms`](apps/grudge-rooms) | Live rooms: the server runs the world, up to 8 players each | Merged, not deployed. Until it is, every world is played alone |
+
+Pull requests in this fork go to `main` (the upstream project below uses `dev`).
+`.github/workflows/grudge.yml` tests all three apps and plays three made-up
+worlds in a real browser before a merge.
 
 | Practice | Rule |
 | --- | --- |
