@@ -34,11 +34,19 @@
 
 このフォークは Grudge Studio のクライアントソースです。クライアントアプリは
 [Build a Grudge](https://build.grudge-studio.com)（`apps/build-a-grudge`）です。
-ログインは Grudge ID だけです。ALE は日常の英語で答えます。遊べる五つのゲームは書き下ろしで、サンドボックスのフレームで動きます。鍵は既存の Cloudflare agent に置いたままです。3D キャンバスは
+ログインは Grudge ID だけです。ALE は日常の英語で答えます。一文から 3D ワールド（Rapier 物理、戦闘、それぞれのルールを持つ人々、クエスト）や手軽な 2D アーケードゲームを作り、書き下ろしのスターター五本も用意しています。ゲームはサンドボックスのフレームで動きます。鍵は既存の Cloudflare agent に置いたままです。3D キャンバスは
 [builder.grudge-studio.com](https://builder.grudge-studio.com)
 です。エージェントは
 [`grudge/client-law`](packages/plugin-examples/grudge-client-law/skills/grudge-client-law/SKILL.md)
 を読みます（本文は英語）。
+
+| アプリ | 内容 | 状態（2026 年 12 月 26 日） |
+| --- | --- | --- |
+| [`apps/build-a-grudge`](apps/build-a-grudge) | ゲーム制作ツールとそのワールド | 公開中：[build.grudge-studio.com](https://build.grudge-studio.com) |
+| [`apps/grudge-hub`](apps/grudge-hub) | 全ゲーム共通の Grudge ID、キャラクター、ゴールドの財布。サーバーが保持 | マージ済み、未デプロイ：ホスト、Postgres、Grudge ID のトークン検証方法が必要 |
+| [`apps/grudge-rooms`](apps/grudge-rooms) | ライブルーム：ワールドはサーバーが動かし、1 部屋最大 8 人 | マージ済み、未デプロイ。それまではどのワールドも一人用 |
+
+このフォークのプルリクエストは `main` 宛てです（以下のアップストリームは `dev`）。この三つのアプリかワークフロー自体を変更するプルリクエストでは、`.github/workflows/grudge.yml` が三つすべてをテストし、架空のワールド三つを実際のブラウザで試遊します。
 
 | 実践 | ルール |
 | --- | --- |

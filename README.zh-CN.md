@@ -34,11 +34,19 @@
 
 本分叉是 Grudge Studio 的客户端源。客户应用是
 [Build a Grudge](https://build.grudge-studio.com)（`apps/build-a-grudge`）。
-登录只用 Grudge ID。ALE 用日常英语回答。五个可玩游戏是写好的，跑在沙箱框架里。密钥留在现有的 Cloudflare agent 上。三维画布仍是
+登录只用 Grudge ID。ALE 用日常英语回答：一句话就能变成一个 3D 世界（Rapier 物理、战斗、有自己规则的角色、任务）或一个快速的 2D 街机游戏，另有五个写好的入门游戏。游戏跑在沙箱框架里。密钥留在现有的 Cloudflare agent 上。三维画布仍是
 [builder.grudge-studio.com](https://builder.grudge-studio.com)。
 Agent 加载
 [`grudge/client-law`](packages/plugin-examples/grudge-client-law/skills/grudge-client-law/SKILL.md)
 （规范正文为英文）。
+
+| 应用 | 是什么 | 状态（2026 年 12 月 26 日） |
+| --- | --- | --- |
+| [`apps/build-a-grudge`](apps/build-a-grudge) | 游戏制作工具和它的世界 | 已上线：[build.grudge-studio.com](https://build.grudge-studio.com) |
+| [`apps/grudge-hub`](apps/grudge-hub) | 所有游戏共用一个 Grudge ID、一个角色和一个金币钱包，由服务器保存 | 已合并，未部署：还需要主机、Postgres，以及 Grudge ID 校验令牌的方式 |
+| [`apps/grudge-rooms`](apps/grudge-rooms) | 实时房间：世界由服务器运行，每间最多 8 名玩家 | 已合并，未部署。部署之前，每个世界都只能单人玩 |
+
+本分叉的拉取请求提交到 `main`（下文的上游项目用 `dev`）。拉取请求改动这三个应用或工作流本身时，`.github/workflows/grudge.yml` 会测试全部三个应用，并在真实浏览器里试玩三个虚构的世界。
 
 | 实践 | 规则 |
 | --- | --- |
